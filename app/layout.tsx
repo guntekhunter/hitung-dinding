@@ -33,6 +33,7 @@ export const viewport: Viewport = {
 
 import AuthProvider from "./components/AuthProvider";
 import GlobalLayout from "./components/GlobalLayout";
+import InstallAppButton from "./components/InstallAppButton";
 import Script from "next/script";
 
 const META_PIXEL_ID = process.env.PIXEL_ID;
@@ -47,6 +48,7 @@ export default function RootLayout({
       <body className={`${monaSans.variable} ${playFair.variable} antialiased`}>
         <AuthProvider>
           <GlobalLayout>{children}</GlobalLayout>
+          <InstallAppButton />
         </AuthProvider>
         <Script
           id="meta-pixel"
