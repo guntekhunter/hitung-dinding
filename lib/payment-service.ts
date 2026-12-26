@@ -44,12 +44,54 @@ export async function processPaidOrder(
     .maybeSingle();
 
   if (pendingFetchError || !pending) {
-    console.error("[processPaidOrder] pending_registration not found for:", merchantOrderId);
-    // Mark order PAID anyway so we don't block
+    // Existing user renewal/upgrade flow (no pending_registration row)
     await supabaseAdmin
       .from("orders")
       .update({ status: "PAID", reference: reference ?? null })
       .eq("merchant_order_id", merchantOrderId);
+
+    if (order.user_id) {
+      const durationDays = Number(order.amount) >= 150000 ? 90 : 30;
+      const { data: existingSub } = await supabaseAdmin
+        .from("subscriptions")
+        .select("id, expired_at")
+        .eq("user_id", order.user_id)
+        .order("expired_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const newExpiredAt = new Date(
+        Date.now() + durationDays * 24 * 60 * 60 * 1000,
+      ).toISOString();
+
+      if (existingSub) {
+        await supabaseAdmin
+          .from("subscriptions")
+          .update({
+            status: "active",
+            expired_at: newExpiredAt,
+            order_id: merchantOrderId,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", existingSub.id);
+      } else {
+        await supabaseAdmin.from("subscriptions").insert({
+          user_id: order.user_id,
+          plan: durationDays >= 90 ? "3month" : "1month",
+          status: "active",
+          expired_at: newExpiredAt,
+          order_id: merchantOrderId,
+        });
+      }
+
+      return {
+        success: true,
+        message: "Subscription updated",
+        userId: order.user_id,
+      };
+    }
+
+    console.error("[processPaidOrder] pending_registration not found for:", merchantOrderId);
     return { success: false, message: "Pending registration not found" };
   }
 

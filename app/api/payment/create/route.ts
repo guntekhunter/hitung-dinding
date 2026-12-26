@@ -18,6 +18,89 @@ export async function POST(req: Request) {
   try {
     const body = await req.json();
 
+    // ── Authenticated renewal/upgrade flow (no user form needed) ─────────────
+    if (body.userId) {
+      const { userId, planMonths, returnPath } = body;
+      const safeReturnPath =
+        typeof returnPath === "string" && returnPath.startsWith("/")
+          ? returnPath
+          : "/kelola-langganan";
+      const months: number = VALID_PLANS[planMonths] ? Number(planMonths) : 3;
+      const plan = VALID_PLANS[months];
+
+      const { data: authUserData, error: authUserError } =
+        await supabaseAdmin.auth.admin.getUserById(userId);
+
+      if (authUserError || !authUserData?.user?.email) {
+        return NextResponse.json(
+          { error: "User tidak ditemukan." },
+          { status: 404 },
+        );
+      }
+
+      const email = authUserData.user.email;
+      const adminName =
+        (authUserData.user.user_metadata?.name as string | undefined) ??
+        email.split("@")[0];
+
+      const timestamp = Date.now();
+      const slugEmail = email
+        .replace(/[^a-z0-9]/gi, "")
+        .slice(0, 8)
+        .toUpperCase();
+      const merchantOrderId = `ORD-${slugEmail}-${timestamp}`;
+
+      const merchantCode = process.env.DUITKU_MERCHANT_CODE!;
+      const apiKey = process.env.DUITKU_API_KEY!;
+      const appUrl = process.env.NEXT_PUBLIC_APP_URL!;
+
+      const signature = createSignature(
+        merchantCode,
+        merchantOrderId,
+        plan.price,
+        apiKey,
+      );
+
+      await supabaseAdmin.from("orders").insert({
+        merchant_order_id: merchantOrderId,
+        user_id: userId,
+        amount: plan.price,
+        status: "PENDING",
+        payment_method: PAYMENT_METHOD,
+      });
+
+      const duitkuRes = await fetch(`${DUITKU_BASE_URL}/v2/inquiry`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          merchantCode,
+          paymentAmount: plan.price,
+          paymentMethod: PAYMENT_METHOD,
+          merchantOrderId,
+          productDetails: `Langganan Rapi Studio (${plan.label})`,
+          email,
+          customerVaName: adminName,
+          callbackUrl: `${appUrl}/api/payment/duitku/callback`,
+          returnUrl: `${appUrl}${safeReturnPath}`,
+          signature,
+          expiryPeriod: 60,
+        }),
+      });
+
+      const duitkuData = await duitkuRes.json();
+      if (!duitkuRes.ok || duitkuData.statusCode !== "00") {
+        return NextResponse.json(
+          { error: duitkuData.statusMessage || "Gagal membuat pembayaran." },
+          { status: 502 },
+        );
+      }
+
+      return NextResponse.json({
+        paymentUrl: duitkuData.paymentUrl,
+        merchantOrderId,
+      });
+    }
+
     // ── Pre-registration flow (from /payment page) ───────────────────────────
     const { companyName, adminName, email, waNumber, planMonths } = body;
 

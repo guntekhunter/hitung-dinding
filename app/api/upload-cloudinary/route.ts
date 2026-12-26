@@ -1,9 +1,19 @@
 import { NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { hasActiveSubscription } from '@/lib/subscription-guard';
 
 export async function POST(request: Request) {
     try {
-        const { file, folder: customFolder } = await request.json(); // Data URI base64
+        const { file, folder: customFolder, userId } = await request.json(); // Data URI base64
+        if (userId) {
+            const active = await hasActiveSubscription(userId);
+            if (!active) {
+                return NextResponse.json(
+                    { error: 'Langganan Anda telah berakhir. Silakan perpanjang paket untuk mengunggah material.' },
+                    { status: 403 }
+                );
+            }
+        }
         if (!file) {
             return NextResponse.json({ error: 'No file provided' }, { status: 400 });
         }

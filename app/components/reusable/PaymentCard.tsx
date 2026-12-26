@@ -14,6 +14,8 @@ interface PaymentCardProps {
   features: Feature[];
   buttonText?: string;
   plan?: string;
+  onSelect?: () => void;
+  loading?: boolean;
 }
 
 interface Feature {
@@ -31,6 +33,8 @@ export default function PaymentCard({
   features,
   buttonText = "Dapatkan Akses Sekarang",
   plan,
+  onSelect,
+  loading = false,
 }: PaymentCardProps) {
   const paymentHref = plan ? `/payment?plan=${plan}` : "/payment";
 
@@ -87,7 +91,18 @@ export default function PaymentCard({
 
       {/* CTA */}
       <div className="mt-8">
-        <PaymentButton href={paymentHref}>{buttonText}</PaymentButton>
+        {onSelect ? (
+          <button
+            type="button"
+            disabled={loading}
+            onClick={onSelect}
+            className="w-full rounded-xl bg-[#826DF8] px-6 py-3.5 text-sm font-semibold text-white transition hover:bg-[#7058E8] disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {loading ? "Memproses pembayaran..." : buttonText}
+          </button>
+        ) : (
+          <PaymentButton href={paymentHref}>{buttonText}</PaymentButton>
+        )}
       </div>
 
       <p className="text-xs text-center text-gray-500 mt-3">
