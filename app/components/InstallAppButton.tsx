@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Download, Share, X } from "lucide-react";
+import { useAuthStore } from "../store/useAuthStore";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -9,6 +10,7 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export default function InstallAppButton() {
+  const user = useAuthStore((state) => state.user);
   const [deferredPrompt, setDeferredPrompt] =
     useState<BeforeInstallPromptEvent | null>(null);
   const [isIos, setIsIos] = useState(false);
@@ -55,7 +57,7 @@ export default function InstallAppButton() {
     };
   }, []);
 
-  if (isStandalone || dismissed || (!deferredPrompt && !isIos)) {
+  if (!user?.id || isStandalone || dismissed || (!deferredPrompt && !isIos)) {
     return null;
   }
 
@@ -75,7 +77,7 @@ export default function InstallAppButton() {
   };
 
   return (
-    <div className="fixed bottom-4 left-4 right-4 z-50 md:hidden">
+    <div className="fixed bottom-4 left-4 right-4 z-50 md:left-auto md:right-6 md:w-80">
       {showIosGuide ? (
         <div className="relative rounded-2xl border border-violet-200 bg-white p-4 shadow-xl">
           <button
