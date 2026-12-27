@@ -1,6 +1,6 @@
 "use client";
-import React, { useMemo, useState } from "react";
-import { Canvas } from "@react-three/fiber";
+import React, { useMemo, useRef, useState } from "react";
+import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, Grid } from "@react-three/drei";
 import * as THREE from "three";
 import {
@@ -249,16 +249,40 @@ function WallMesh({
   openings,
   wallColor,
   profile,
+  roomCenter,
 }: {
   wall: FloorPlanWall;
   openings: FloorPlanOpening[];
   wallColor: string;
   profile: ProfilePoint[];
+  roomCenter: XZ;
 }) {
+  const groupRef = useRef<THREE.Group>(null);
   const len = wallLengthMeters(wall);
   const angle = Math.atan2(wall.y2 - wall.y1, wall.x2 - wall.x1);
   const midX = (wall.x1 + wall.x2) / 2;
   const midZ = (wall.y1 + wall.y2) / 2;
+
+  const inwardNormal = useMemo(() => {
+    const dx = wall.x2 - wall.x1;
+    const dz = wall.y2 - wall.y1;
+    const l = Math.hypot(dx, dz) || 1;
+    let nx = -dz / l;
+    let nz = dx / l;
+    if (nx * (roomCenter.x - midX) + nz * (roomCenter.z - midZ) < 0) {
+      nx = -nx;
+      nz = -nz;
+    }
+    return { x: nx, z: nz };
+  }, [wall.x1, wall.y1, wall.x2, wall.y2, midX, midZ, roomCenter.x, roomCenter.z]);
+
+  useFrame(({ camera }) => {
+    if (!groupRef.current) return;
+    const dot =
+      (camera.position.x - midX) * inwardNormal.x +
+      (camera.position.z - midZ) * inwardNormal.z;
+    groupRef.current.visible = dot >= 0;
+  });
 
   const geometry = useMemo(() => {
     const shape = new THREE.Shape();
@@ -311,7 +335,7 @@ function WallMesh({
   }, [len, profile, openings]);
 
   return (
-    <group position={[midX, 0, midZ]} rotation={[0, -angle, 0]}>
+    <group ref={groupRef} position={[midX, 0, midZ]} rotation={[0, -angle, 0]}>
       <mesh geometry={geometry} castShadow receiveShadow>
         <meshStandardMaterial color={wallColor} roughness={0.85} flatShading />
       </mesh>
@@ -337,6 +361,46 @@ function WallMesh({
           );
         })}
     </group>
+  );
+}
+
+function CameraCulledSlab({
+  geometry,
+  color,
+  position = [0, 0, 0],
+  hideWhenAboveY,
+  hideWhenBelowY,
+  flatShading = false,
+}: {
+  geometry: THREE.BufferGeometry;
+  color: string;
+  position?: [number, number, number];
+  hideWhenAboveY?: number;
+  hideWhenBelowY?: number;
+  flatShading?: boolean;
+}) {
+  const meshRef = useRef<THREE.Mesh>(null);
+  useFrame(({ camera }) => {
+    if (!meshRef.current) return;
+    let visible = true;
+    if (hideWhenAboveY !== undefined && camera.position.y > hideWhenAboveY) {
+      visible = false;
+    }
+    if (hideWhenBelowY !== undefined && camera.position.y < hideWhenBelowY) {
+      visible = false;
+    }
+    meshRef.current.visible = visible;
+  });
+
+  return (
+    <mesh ref={meshRef} geometry={geometry} position={position} receiveShadow>
+      <meshStandardMaterial
+        color={color}
+        roughness={0.9}
+        side={THREE.DoubleSide}
+        flatShading={flatShading}
+      />
+    </mesh>
   );
 }
 
@@ -517,27 +581,24 @@ export default function Room3DViewer({
           castShadow
         />
 
-        {/* Room Floor Slab */}
+        {/* Room Floor Slab (hidden when camera is below floor) */}
         {floorGeometry && (
-          <mesh geometry={floorGeometry} position={[0, 0.002, 0]} receiveShadow>
-            <meshStandardMaterial
-              color={floorColor}
-              roughness={0.85}
-              side={THREE.DoubleSide}
-            />
-          </mesh>
+          <CameraCulledSlab
+            geometry={floorGeometry}
+            color={floorColor}
+            position={[0, 0.002, 0]}
+            hideWhenBelowY={0}
+          />
         )}
 
-        {/* Room Ceiling */}
+        {/* Room Ceiling (hidden when camera is above ceiling) */}
         {showCeiling && ceilingGeometry && (
-          <mesh geometry={ceilingGeometry} receiveShadow>
-            <meshStandardMaterial
-              color={ceilingColor}
-              roughness={0.9}
-              side={THREE.DoubleSide}
-              flatShading
-            />
-          </mesh>
+          <CameraCulledSlab
+            geometry={ceilingGeometry}
+            color={ceilingColor}
+            hideWhenAboveY={Math.max(...Array.from(wallProfiles.values()).flat().map((p) => p.h), 3)}
+            flatShading
+          />
         )}
         {showGrid && (
           <Grid
@@ -558,6 +619,7 @@ export default function Room3DViewer({
             openings={openings.filter((o) => o.wallId === w.id)}
             wallColor={wallColor}
             profile={wallProfiles.get(w.id)!}
+            roomCenter={{ x: bounds.cx, z: bounds.cz }}
           />
         ))}
 
