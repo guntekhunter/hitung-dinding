@@ -50,6 +50,7 @@ export type ListElement = {
     y2: number;
     createdAt?: number;
     groupId?: string; // for rectangle moulding groups
+    customColor?: string;
 };
 
 export interface TrapConfig {
@@ -384,7 +385,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
                     ...wall,
                     designAreas: wall.designAreas.map(area =>
                         area.productId === productId ? { ...area, customColor: color } : area
-                    )
+                    ),
+                    lists: wall.lists.map(list =>
+                        list.productId === productId ? { ...list, customColor: color } : list
+                    ),
                 };
             })
         }));

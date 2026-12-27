@@ -176,6 +176,19 @@ function roomCorners(walls: FloorPlanWall[]): XZ[] {
   return corners;
 }
 
+/** Is a floor point inside the room outline? */
+function isInside(point: XZ, corners: XZ[]): boolean {
+  let inside = false;
+  corners.forEach((p, i) => {
+    const q = corners[(i + 1) % corners.length];
+    if (p.z > point.z !== q.z > point.z) {
+      const x = p.x + ((q.x - p.x) * (point.z - p.z)) / (q.z - p.z);
+      if (point.x < x) inside = !inside;
+    }
+  });
+  return inside;
+}
+
 /** Keep the part of a polygon where f(point) >= 0 */
 function clip(poly: XZ[], f: (p: XZ) => number): XZ[] {
   const out: XZ[] = [];
@@ -521,22 +534,97 @@ function MouldingStrip3D({
   );
 }
 
+/** Wall ends closer than this (metres) are treated as one corner */
+const JOIN_TOLERANCE = 0.3;
+
+/**
+ * Where one end of a wall must stop so that it meets its neighbour in a miter.
+ * Returns x (metres from the wall start) for a given z across the thickness,
+ * or null when no other wall meets this end.
+ */
+function wallJoin(
+  wall: FloorPlanWall,
+  walls: FloorPlanWall[],
+  atStart: boolean,
+): ((z: number) => number) | null {
+  const len = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1) || 1;
+  const dx = (wall.x2 - wall.x1) / len;
+  const dz = (wall.y2 - wall.y1) / len;
+  const px = atStart ? wall.x1 : wall.x2;
+  const pz = atStart ? wall.y1 : wall.y2;
+
+  // the other wall with the closest end point
+  let best = JOIN_TOLERANCE;
+  let next: FloorPlanWall | null = null;
+  let nextAtStart = true;
+  for (const other of walls) {
+    if (other.id === wall.id) continue;
+    const d1 = Math.hypot(other.x1 - px, other.y1 - pz);
+    const d2 = Math.hypot(other.x2 - px, other.y2 - pz);
+    if (Math.min(d1, d2) < best) {
+      best = Math.min(d1, d2);
+      next = other;
+      nextAtStart = d1 <= d2;
+    }
+  }
+  if (!next) return null;
+
+  // direction of the neighbour, pointing away from the corner
+  const flip = nextAtStart ? 1 : -1;
+  const nLen = Math.hypot(next.x2 - next.x1, next.y2 - next.y1) || 1;
+  const vx = (flip * (next.x2 - next.x1)) / nLen;
+  const vz = (flip * (next.y2 - next.y1)) / nLen;
+  const across = -dz * vx + dx * vz; // neighbour measured on this wall's +z
+  if (Math.abs(across) < 0.1) return null; // almost in a straight line
+
+  // exact corner: where the two centre lines cross
+  const ox = (nextAtStart ? next.x1 : next.x2) - wall.x1;
+  const oz = (nextAtStart ? next.y1 : next.y2) - wall.y1;
+  const corner = (ox * vz - oz * vx) / (dx * vz - dz * vx);
+
+  const away = atStart ? 1 : -1;
+  const along = away * (dx * vx + dz * vz);
+  return (z: number) => corner + (away * z * (1 + along)) / across;
+}
+
+/** +1 if the room is on the wall's local +z side, -1 if on the other side */
+function insideSign(
+  wall: FloorPlanWall,
+  walls: FloorPlanWall[],
+  center: XZ,
+): number {
+  const l = Math.hypot(wall.x2 - wall.x1, wall.y2 - wall.y1) || 1;
+  const nx = -(wall.y2 - wall.y1) / l;
+  const nz = (wall.x2 - wall.x1) / l;
+  const midX = (wall.x1 + wall.x2) / 2;
+  const midZ = (wall.y1 + wall.y2) / 2;
+  const inside =
+    walls.length >= 3
+      ? isInside({ x: midX + nx * 0.2, z: midZ + nz * 0.2 }, roomCorners(walls))
+      : nx * (center.x - midX) + nz * (center.z - midZ) >= 0;
+  return inside ? 1 : -1;
+}
+
 function WallMesh({
   wall,
+  walls,
   openings,
   wallColor,
   profile,
   designWall,
   products,
   roomCenter,
+  cutaway,
 }: {
   wall: FloorPlanWall;
+  walls: FloorPlanWall[];
   openings: FloorPlanOpening[];
   wallColor: string;
   profile: ProfilePoint[];
   designWall?: Wall;
   products: Product[];
   roomCenter: XZ;
+  cutaway: boolean;
 }) {
   const groupRef = useRef<THREE.Group>(null);
   const len = wallLengthMeters(wall);
@@ -544,42 +632,25 @@ function WallMesh({
   const midX = (wall.x1 + wall.x2) / 2;
   const midZ = (wall.y1 + wall.y2) / 2;
 
-  const inwardNormal = useMemo(() => {
-    const dx = wall.x2 - wall.x1;
-    const dz = wall.y2 - wall.y1;
-    const l = Math.hypot(dx, dz) || 1;
-    let nx = -dz / l;
-    let nz = dx / l;
-    if (nx * (roomCenter.x - midX) + nz * (roomCenter.z - midZ) < 0) {
-      nx = -nx;
-      nz = -nz;
-    }
-    return { x: nx, z: nz };
-  }, [
-    wall.x1,
-    wall.y1,
-    wall.x2,
-    wall.y2,
-    midX,
-    midZ,
-    roomCenter.x,
-    roomCenter.z,
-  ]);
-
-  const innerSign = useMemo(() => {
-    const localPlusZx = -Math.sin(angle);
-    const localPlusZz = Math.cos(angle);
-    return inwardNormal.x * localPlusZx + inwardNormal.z * localPlusZz >= 0
-      ? 1
-      : -1;
-  }, [angle, inwardNormal]);
+  const innerSign = useMemo(
+    () => insideSign(wall, walls, roomCenter),
+    [wall, walls, roomCenter],
+  );
+  const inwardNormal = useMemo(
+    () => ({
+      x: -Math.sin(angle) * innerSign,
+      z: Math.cos(angle) * innerSign,
+    }),
+    [angle, innerSign],
+  );
 
   useFrame(({ camera }) => {
     if (!groupRef.current) return;
     const dot =
       (camera.position.x - midX) * inwardNormal.x +
       (camera.position.z - midZ) * inwardNormal.z;
-    groupRef.current.visible = dot >= 0;
+    // all walls stay visible unless the cutaway view is switched on
+    groupRef.current.visible = !cutaway || dot >= 0;
   });
 
   const geometry = useMemo(() => {
@@ -629,8 +700,23 @@ function WallMesh({
       bevelEnabled: false,
     });
     geom.translate(-len / 2, 0, -WALL_THICKNESS / 2);
+
+    // move the two ends so the wall meets its neighbours
+    const startJoin = wallJoin(wall, walls, true);
+    const endJoin = wallJoin(wall, walls, false);
+    const pos = geom.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i);
+      const z = pos.getZ(i);
+      if (startJoin && Math.abs(x + len / 2) < 0.001) {
+        pos.setX(i, startJoin(z) - len / 2);
+      } else if (endJoin && Math.abs(x - len / 2) < 0.001) {
+        pos.setX(i, endJoin(z) - len / 2);
+      }
+    }
+    geom.computeVertexNormals();
     return geom;
-  }, [len, profile, openings]);
+  }, [wall, walls, len, profile, openings]);
 
   return (
     <group ref={groupRef} position={[midX, 0, midZ]} rotation={[0, -angle, 0]}>
@@ -648,13 +734,23 @@ function WallMesh({
           const spanX = Math.max(1, maxX - minX);
           const surfaceZ = innerSign * (WALL_THICKNESS / 2 + 0.003);
 
+          // the design covers the INSIDE face: from corner to inside corner
+          const face = surfaceZ > 0 ? WALL_THICKNESS / 2 : -WALL_THICKNESS / 2;
+          const from = wallJoin(wall, walls, true)?.(face) ?? 0;
+          const to = wallJoin(wall, walls, false)?.(face) ?? len;
+          const faceLen = to - from;
+          /** design x -> wall x, with "left" as seen from inside the room */
+          const toWallX = (px: number) => {
+            const d = ((px - minX) / spanX) * faceLen;
+            return (innerSign > 0 ? from + d : to - d) - len / 2;
+          };
+
           return (
             <>
               {designWall.designAreas.map((area) => {
-                const wMeters = (area.width / spanX) * len;
+                const wMeters = (area.width / spanX) * faceLen;
                 const hMeters = area.height / SCALE;
-                const cx =
-                  ((area.x - minX) / spanX) * len + wMeters / 2 - len / 2;
+                const cx = toWallX(area.x + area.width / 2);
                 const cy =
                   (maxY - (area.y + area.height)) / SCALE + hMeters / 2;
                 const product = products.find((p) => p.id === area.productId);
@@ -723,8 +819,8 @@ function WallMesh({
 
               {/* Moulding / List elements */}
               {designWall.lists?.map((list) => {
-                const x1m = ((list.x1 - minX) / spanX) * len - len / 2;
-                const x2m = ((list.x2 - minX) / spanX) * len - len / 2;
+                const x1m = toWallX(list.x1);
+                const x2m = toWallX(list.x2);
                 const y1m = (maxY - list.y1) / SCALE;
                 const y2m = (maxY - list.y2) / SCALE;
                 const segLen = Math.hypot(x2m - x1m, y2m - y1m);
@@ -741,7 +837,7 @@ function WallMesh({
                     const atStart = near(other.x1, other.y1);
                     if (!atStart && !near(other.x2, other.y2)) continue;
                     const dx =
-                      (((atStart ? other.x2 : other.x1) - px) / spanX) * len;
+                      toWallX(atStart ? other.x2 : other.x1) - toWallX(px);
                     const dy = (py - (atStart ? other.y2 : other.y1)) / SCALE;
                     const across = -Math.sin(rotZ) * dx + Math.cos(rotZ) * dy;
                     if (Math.abs(across) > 0.01) return Math.sign(across);
@@ -751,7 +847,7 @@ function WallMesh({
 
                 // product.width is already in metres, as in the 2D editor
                 const thickness = product?.width || 0.04;
-                const colorOrUrl = product?.color || "#e2e8f0";
+                const colorOrUrl = list.customColor || product?.color || "#e2e8f0";
 
                 return (
                   <MouldingStrip3D
@@ -848,6 +944,7 @@ export default function Room3DViewer({
   const [ceilingColor, setCeilingColor] = useState("#ffffff");
   const [showCeiling, setShowCeiling] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
+  const [cutaway, setCutaway] = useState(true);
 
   const bounds = useMemo(() => {
     if (walls.length === 0) {
@@ -881,12 +978,18 @@ export default function Room3DViewer({
       };
     }
 
-    const profileOf = (w: FloorPlanWall) =>
-      extractTopProfile(
+    const profileOf = (w: FloorPlanWall) => {
+      const len = wallLengthMeters(w);
+      const profile = extractTopProfile(
         designWalls.find((d) => d.name === w.name && d.type === "wall"),
-        wallLengthMeters(w),
+        len,
         w.heightMeters || 3,
       );
+      // same left/right as the Design Editor when seen from inside
+      return insideSign(w, walls, { x: bounds.cx, z: bounds.cz }) > 0
+        ? profile
+        : profile.map((p) => ({ x: len - p.x, h: p.h })).reverse();
+    };
 
     // main wall = first wall whose top is not flat
     const mainWall =
@@ -923,7 +1026,7 @@ export default function Room3DViewer({
       ceilingGeometry: cGeom,
       floorGeometry: fGeom,
     };
-  }, [walls, designWalls]);
+  }, [walls, designWalls, bounds]);
 
   if (walls.length === 0) {
     return (
@@ -988,6 +1091,14 @@ export default function Room3DViewer({
             onChange={(e) => setShowGrid(e.target.checked)}
           />
           <span>Grid</span>
+        </label>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={cutaway}
+            onChange={(e) => setCutaway(e.target.checked)}
+          />
+          <span>Sembunyikan dinding depan</span>
         </label>
       </div>
 
@@ -1055,6 +1166,7 @@ export default function Room3DViewer({
           <WallMesh
             key={w.id}
             wall={w}
+            walls={walls}
             openings={openings.filter((o) => o.wallId === w.id)}
             wallColor={wallColor}
             profile={wallProfiles.get(w.id)!}
@@ -1063,6 +1175,7 @@ export default function Room3DViewer({
             )}
             products={products}
             roomCenter={{ x: bounds.cx, z: bounds.cz }}
+            cutaway={cutaway}
           />
         ))}
 
