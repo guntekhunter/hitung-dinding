@@ -362,6 +362,82 @@ export default function WallEditorPage() {
     });
   }, [fpWalls, fpOpenings]);
 
+  // Sync custom wall profile (e.g. L-shape/slope) to opposite & side walls in Design Editor
+  useEffect(() => {
+    if (fpWalls.length < 3) return;
+    const mainFpw = fpWalls.find((fp) => {
+      const dw = walls.find((w) => w.name === fp.name && w.type === "wall");
+      return dw && dw.isClosed && dw.points.length > 4;
+    });
+    if (!mainFpw) return;
+    const mainDw = walls.find((w) => w.name === mainFpw.name && w.type === "wall");
+    if (!mainDw) return;
+
+    const pts = mainDw.points;
+    const minX = Math.min(...pts.map((p) => p.x));
+    const maxX = Math.max(...pts.map((p) => p.x));
+    const maxY = Math.max(...pts.map((p) => p.y));
+    const spanX = Math.max(1, maxX - minX);
+    const mainLen = wallLengthMeters(mainFpw) || 1;
+    const ux = (mainFpw.x2 - mainFpw.x1) / mainLen;
+    const uy = (mainFpw.y2 - mainFpw.y1) / mainLen;
+
+    const topPts = pts
+      .filter((p) => p.y < maxY - 10)
+      .sort((a, b) => a.x - b.x);
+    if (topPts.length < 2) return;
+    const startH = Math.max(0.2, (maxY - topPts[0].y) / SCALE);
+    const endH = Math.max(0.2, (maxY - topPts[topPts.length - 1].y) / SCALE);
+
+    useCanvasStore.setState((state) => {
+      let changed = false;
+      const nextWalls = state.walls.map((w) => {
+        if (w.id === mainDw.id || w.type !== "wall" || w.points.length > 4) return w;
+        const fpw = fpWalls.find((fp) => fp.name === w.name);
+        if (!fpw) return w;
+
+        const wLen = wallLengthMeters(fpw) || 1;
+        const wx = (fpw.x2 - fpw.x1) / wLen;
+        const wy = (fpw.y2 - fpw.y1) / wLen;
+        const originX = w.points.length ? Math.min(...w.points.map((p) => p.x)) : 100;
+        const originY = w.points.length ? Math.max(...w.points.map((p) => p.y)) : 100 + Math.round(fpw.heightMeters * SCALE);
+        const wSpanPx = Math.round(wLen * SCALE);
+
+        if (Math.abs(ux * wx + uy * wy) > 0.9) {
+          // Opposite parallel wall: copy custom profile
+          const sameDir = ux * wx + uy * wy > 0;
+          const newPts = pts.map((p) => ({
+            x: originX + Math.round(((sameDir ? p.x - minX : maxX - p.x) / spanX) * wSpanPx),
+            y: originY - Math.round(maxY - p.y),
+          }));
+          changed = true;
+          return { ...w, points: newPts, isClosed: true };
+        } else {
+          // Side wall: flat top matching profile height at that end
+          const midX = (fpw.x1 + fpw.x2) / 2;
+          const midY = (fpw.y1 + fpw.y2) / 2;
+          const dStart = Math.hypot(midX - mainFpw.x1, midY - mainFpw.y1);
+          const dEnd = Math.hypot(midX - mainFpw.x2, midY - mainFpw.y2);
+          const sideHPx = Math.round((dStart <= dEnd ? startH : endH) * SCALE);
+          const curHPx = w.points.length ? Math.max(...w.points.map((p) => p.y)) - Math.min(...w.points.map((p) => p.y)) : 0;
+          if (Math.abs(curHPx - sideHPx) <= 2) return w;
+          changed = true;
+          return {
+            ...w,
+            points: [
+              { x: originX, y: originY - sideHPx },
+              { x: originX + wSpanPx, y: originY - sideHPx },
+              { x: originX + wSpanPx, y: originY },
+              { x: originX, y: originY },
+            ],
+            isClosed: true,
+          };
+        }
+      });
+      return changed ? { walls: nextWalls } : state;
+    });
+  }, [walls, fpWalls]);
+
   return (
     <main className="flex flex-col md:flex-row h-screen overflow-hidden bg-slate-50">
       <div className="flex-1 min-h-0 relative">
