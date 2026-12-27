@@ -394,11 +394,29 @@ function FlutedPanel3D({
   innerSign: number;
   tiling: Tiling;
 }) {
-  const ribPitch = 0.025; // 2.5cm per rib
-  const ribWidth = 0.015;
+  const FLUTES_PER_PANEL = 4;
   const ribDepth = 0.014;
   const baseDepth = 0.004;
-  const count = Math.max(1, Math.floor(width / ribPitch));
+
+  // one product panel as drawn on the wall, divided into equal flutes
+  const panelWidth = width / tiling.repeatX;
+  const ribPitch = panelWidth / FLUTES_PER_PANEL;
+  const ribWidth = ribPitch * 0.6;
+  // how far the left edge of this area is into its first panel
+  const shift = (((tiling.offsetX % 1) + 1) % 1) * panelWidth;
+
+  // rib edges, measured from the left as seen inside the room
+  const ribs: { from: number; to: number }[] = [];
+  for (
+    let k = Math.floor(shift / ribPitch);
+    k * ribPitch - shift < width;
+    k++
+  ) {
+    const left = k * ribPitch - shift + (ribPitch - ribWidth) / 2;
+    const from = Math.max(0, left);
+    const to = Math.min(width, left + ribWidth);
+    if (to - from > 0.001) ribs.push({ from, to });
+  }
 
   return (
     <group position={[x, y, z]}>
@@ -408,29 +426,107 @@ function FlutedPanel3D({
         <PanelMaterial colorOrUrl={colorOrUrl} {...tiling} roughness={0.75} />
       </mesh>
       {/* Vertical fluted ribs */}
-      {Array.from({ length: count }).map((_, i) => {
-        const rx = -width / 2 + ribPitch / 2 + i * ribPitch;
-        // each rib shows only its own slice of the panel image
-        const fromLeft = i * ribPitch + (ribPitch - ribWidth) / 2;
-        // the back face of a box is mirrored, so count from the other side
-        const start = innerSign > 0 ? fromLeft : width - fromLeft - ribWidth;
+      {ribs.map(({ from, to }, i) => (
+        <mesh
+          key={i}
+          position={[
+            innerSign * ((from + to) / 2 - width / 2),
+            0,
+            innerSign * (baseDepth / 2 + ribDepth / 2),
+          ]}
+          castShadow
+          receiveShadow
+        >
+          <boxGeometry args={[to - from, height, ribDepth]} />
+          <PanelMaterial
+            colorOrUrl={colorOrUrl}
+            repeatX={(tiling.repeatX * (to - from)) / width}
+            repeatY={tiling.repeatY}
+            offsetX={tiling.offsetX + (tiling.repeatX * from) / width}
+            offsetY={tiling.offsetY}
+            roughness={0.7}
+          />
+        </mesh>
+      ))}
+    </group>
+  );
+}
+
+/** Wallpanel 30: four flat boards per panel, split by double-line grooves */
+function GroovedPanel3D({
+  x,
+  y,
+  z,
+  width,
+  height,
+  colorOrUrl,
+  innerSign,
+  tiling,
+}: {
+  x: number;
+  y: number;
+  z: number;
+  width: number;
+  height: number;
+  colorOrUrl?: string;
+  innerSign: number;
+  tiling: Tiling;
+}) {
+  const BOARDS_PER_PANEL = 4;
+  const baseDepth = 0.004;
+  const grooveWidth = 0.008; // distance between the two lines of a groove
+  const lineRadius = 0.0018; // each line is a small rounded bead
+
+  const panelWidth = width / tiling.repeatX;
+  const boardWidth = panelWidth / BOARDS_PER_PANEL;
+  const shift = (((tiling.offsetX % 1) + 1) % 1) * panelWidth;
+
+  // positions measured from the left as seen inside the room
+  const grooves: number[] = [];
+  const first = Math.floor(shift / boardWidth);
+  for (let k = first; k * boardWidth - shift <= width + grooveWidth; k++) {
+    grooves.push(k * boardWidth - shift);
+  }
+  const localX = (fromLeft: number) => innerSign * (fromLeft - width / 2);
+  const faceZ = (innerSign * baseDepth) / 2;
+
+  return (
+    <group position={[x, y, z]}>
+      <mesh castShadow receiveShadow>
+        <boxGeometry args={[width, height, baseDepth]} />
+        <PanelMaterial colorOrUrl={colorOrUrl} {...tiling} roughness={0.7} />
+      </mesh>
+
+      {grooves.map((g, i) => {
+        const from = Math.max(0, g - grooveWidth / 2);
+        const to = Math.min(width, g + grooveWidth / 2);
         return (
-          <mesh
-            key={i}
-            position={[rx, 0, innerSign * (baseDepth / 2 + ribDepth / 2)]}
-            castShadow
-            receiveShadow
-          >
-            <boxGeometry args={[ribWidth, height, ribDepth]} />
-            <PanelMaterial
-              colorOrUrl={colorOrUrl}
-              repeatX={(tiling.repeatX * ribWidth) / width}
-              repeatY={tiling.repeatY}
-              offsetX={tiling.offsetX + (tiling.repeatX * start) / width}
-              offsetY={tiling.offsetY}
-              roughness={0.7}
-            />
-          </mesh>
+          <React.Fragment key={i}>
+            {/* soft shadow inside the groove */}
+            {to > from && (
+              <mesh position={[localX((from + to) / 2), 0, faceZ]}>
+                <boxGeometry args={[to - from, height, 0.0004]} />
+                <meshBasicMaterial color="#000000" transparent opacity={0.18} />
+              </mesh>
+            )}
+            {[g - grooveWidth / 2, g + grooveWidth / 2].map((line, j) =>
+              line >= 0 && line <= width ? (
+                <mesh key={j} position={[localX(line), 0, faceZ]} castShadow>
+                  <cylinderGeometry
+                    args={[lineRadius, lineRadius, height, 10]}
+                  />
+                  <PanelMaterial
+                    colorOrUrl={colorOrUrl}
+                    repeatX={(tiling.repeatX * lineRadius * 2) / width}
+                    repeatY={tiling.repeatY}
+                    offsetX={tiling.offsetX + (tiling.repeatX * line) / width}
+                    offsetY={tiling.offsetY}
+                    roughness={0.4}
+                  />
+                </mesh>
+              ) : null,
+            )}
+          </React.Fragment>
         );
       })}
     </group>
@@ -443,17 +539,37 @@ function FlutedPanel3D({
  */
 const MOULDING_PROFILE: [number, number][] = [
   // fine outer bead
-  [0, 0], [0, 0.22], [0.03, 0.32], [0.08, 0.32], [0.11, 0.22],
+  [0, 0],
+  [0, 0.22],
+  [0.03, 0.32],
+  [0.08, 0.32],
+  [0.11, 0.22],
   // second bead
-  [0.14, 0.22], [0.14, 0.42], [0.17, 0.52], [0.22, 0.52], [0.25, 0.42],
+  [0.14, 0.22],
+  [0.14, 0.42],
+  [0.17, 0.52],
+  [0.22, 0.52],
+  [0.25, 0.42],
   // groove
-  [0.28, 0.3], [0.33, 0.3],
+  [0.28, 0.3],
+  [0.33, 0.3],
   // large rounded body
-  [0.36, 0.55], [0.4, 0.76], [0.46, 0.92], [0.54, 1], [0.62, 0.97],
-  [0.69, 0.86], [0.74, 0.7], [0.77, 0.5],
+  [0.36, 0.55],
+  [0.4, 0.76],
+  [0.46, 0.92],
+  [0.54, 1],
+  [0.62, 0.97],
+  [0.69, 0.86],
+  [0.74, 0.7],
+  [0.77, 0.5],
   // groove and inner lip
-  [0.79, 0.34], [0.84, 0.34], [0.84, 0.54], [0.88, 0.62], [0.95, 0.62],
-  [1, 0.5], [1, 0],
+  [0.79, 0.34],
+  [0.84, 0.34],
+  [0.84, 0.54],
+  [0.88, 0.62],
+  [0.95, 0.62],
+  [1, 0.5],
+  [1, 0],
 ];
 
 /**
@@ -783,6 +899,28 @@ function WallMesh({
                   pName.includes("lis") ||
                   pName.includes("lit");
 
+                // only the 30 cm wallpanel has the flat grooved design
+                const isPanel30 =
+                  isFluted &&
+                  (Math.abs((product?.width ?? 0) - 0.3) < 0.005 ||
+                    /(^|\D)30(\D|$)/.test(pName));
+
+                if (isPanel30) {
+                  return (
+                    <GroovedPanel3D
+                      key={area.id}
+                      x={cx}
+                      y={cy}
+                      z={surfaceZ + innerSign * 0.002}
+                      width={wMeters}
+                      height={hMeters}
+                      colorOrUrl={colorOrUrl}
+                      innerSign={innerSign}
+                      tiling={tiling}
+                    />
+                  );
+                }
+
                 if (isFluted) {
                   return (
                     <FlutedPanel3D
@@ -847,7 +985,8 @@ function WallMesh({
 
                 // product.width is already in metres, as in the 2D editor
                 const thickness = product?.width || 0.04;
-                const colorOrUrl = list.customColor || product?.color || "#e2e8f0";
+                const colorOrUrl =
+                  list.customColor || product?.color || "#e2e8f0";
 
                 return (
                   <MouldingStrip3D
