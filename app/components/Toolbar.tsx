@@ -43,6 +43,7 @@ import {
   Scaling,
   Palette,
   HandCoins,
+  PenTool,
 } from "lucide-react";
 
 // --- Split into smaller memoized components to prevent global re-renders ---
@@ -154,8 +155,8 @@ const UserHeader = memo(
             </div>
           )}
         </div>
-        <div className="p-4 flex items-center justify-between">
-          <div className="flex space-x-[1rem] md:space-x-[0.5rem]">
+        <div className="p-4">
+          <div className="grid grid-cols-5 sm:grid-cols-7 md:grid-cols-7 gap-2">
             <button
               onClick={isMobile ? undo : reset}
               disabled={isMobile && past.length === 0}
@@ -203,6 +204,13 @@ const UserHeader = memo(
               title="Pan Mode"
             >
               <Move className="w-[.7rem]" />
+            </button>
+            <button
+              onClick={() => useCanvasStore.getState().editWallShape()}
+              className={`flex py-[.3rem] px-[.65rem] rounded-[5px] items-center gap-2 duration-300 ${interactionMode === "draw" ? "bg-slate-800 text-white" : "bg-[#F5F5F5] hover:bg-[#E2E2E2]"}`}
+              title="Ubah Dinding"
+            >
+              <PenTool className="w-[.7rem]" />
             </button>
             <button
               onClick={() => setInteractionMode("resize")}
@@ -255,9 +263,9 @@ const WallManager = memo(
     <div className="space-y-[1rem]">
       <div className="flex justify-between items-center space-x-[2rem]">
         <h3 className="font-medium uppercase text-[10px] tracking-widest">
-          Dinding / Plafon
+          Dinding / Plafon / Lantai
         </h3>
-        <div className="flex gap-2">
+        <div className="flex gap-1.5">
           <button
             onClick={() => addWall("wall")}
             className="px-2 py-1 rounded-md font-bold hover:bg-gray-200 flex items-center gap-1 text-[10px]"
@@ -269,6 +277,12 @@ const WallManager = memo(
             className="px-2 py-1 rounded-md font-bold hover:bg-gray-200 flex items-center gap-1 text-[10px]"
           >
             <Plus className="w-[10px]" /> Plafon
+          </button>
+          <button
+            onClick={() => addWall("floor")}
+            className="px-2 py-1 rounded-md font-bold hover:bg-gray-200 flex items-center gap-1 text-[10px]"
+          >
+            <Plus className="w-[10px]" /> Lantai
           </button>
         </div>
       </div>
@@ -298,7 +312,9 @@ const WallManager = memo(
                 onChange={(e) => updateWallName(wall.id, e.target.value)}
                 onClick={(e) => e.stopPropagation()}
                 className={`flex-1 bg-transparent border-none text-[.8rem] focus:outline-none ${
-                  isActive ? "font-bold text-indigo-950" : "font-normal text-slate-700"
+                  isActive
+                    ? "font-bold text-indigo-950"
+                    : "font-normal text-slate-700"
                 }`}
               />
               <span
@@ -523,7 +539,9 @@ const CeilingSettingsManager = memo(
                   </label>
                   <select
                     value={traps[0]?.panelLength || panelLength}
-                    onChange={(e) => updateTrapPanelLength(0, Number(e.target.value))}
+                    onChange={(e) =>
+                      updateTrapPanelLength(0, Number(e.target.value))
+                    }
                     className="w-full h-[30px] border border-gray-200 rounded px-2 text-[10px] bg-white outline-none focus:border-indigo-400"
                   >
                     <option value={400}>400 cm</option>
@@ -536,7 +554,9 @@ const CeilingSettingsManager = memo(
                   </label>
                   <select
                     value={traps[0]?.isUpCeiling ? "UP" : "DROP"}
-                    onChange={(e) => updateTrapIsUpCeiling(0, e.target.value === "UP")}
+                    onChange={(e) =>
+                      updateTrapIsUpCeiling(0, e.target.value === "UP")
+                    }
                     className="w-full h-[30px] border border-gray-200 rounded px-2 text-[10px] bg-white outline-none focus:border-indigo-400"
                   >
                     <option value="DROP">Drop</option>
@@ -553,7 +573,9 @@ const CeilingSettingsManager = memo(
                     <input
                       type="number"
                       value={traps[1]?.width || 40}
-                      onChange={(e) => updateTrapWidth(1, Number(e.target.value))}
+                      onChange={(e) =>
+                        updateTrapWidth(1, Number(e.target.value))
+                      }
                       className="w-full border border-gray-200 rounded px-2 py-1.5 text-[10px] outline-none focus:border-indigo-400"
                     />
                   </div>
@@ -563,7 +585,9 @@ const CeilingSettingsManager = memo(
                     </label>
                     <select
                       value={traps[1]?.panelLength || panelLength}
-                      onChange={(e) => updateTrapPanelLength(1, Number(e.target.value))}
+                      onChange={(e) =>
+                        updateTrapPanelLength(1, Number(e.target.value))
+                      }
                       className="w-full h-[30px] border border-gray-200 rounded px-2 text-[10px] bg-white outline-none focus:border-indigo-400"
                     >
                       <option value={400}>400 cm</option>
@@ -576,7 +600,9 @@ const CeilingSettingsManager = memo(
                     </label>
                     <select
                       value={traps[1]?.isUpCeiling ? "UP" : "DROP"}
-                      onChange={(e) => updateTrapIsUpCeiling(1, e.target.value === "UP")}
+                      onChange={(e) =>
+                        updateTrapIsUpCeiling(1, e.target.value === "UP")
+                      }
                       className="w-full h-[30px] border border-gray-200 rounded px-2 text-[10px] bg-white outline-none focus:border-indigo-400"
                     >
                       <option value="DROP">Drop</option>
@@ -1048,9 +1074,7 @@ export default function Toolbar({ wallEditorRef }: { wallEditorRef: any }) {
             ? `ceiling-${wallId}-${groupName}`
             : `ceiling-${wallId}`;
           const groupPrice = materialPrices[groupPriceId] ?? defaultPrice;
-          const groupTotal = Math.ceil(
-            panels * (1 + wastePercentage / 100),
-          );
+          const groupTotal = Math.ceil(panels * (1 + wastePercentage / 100));
           grandTotal += groupTotal * groupPrice;
         });
       } else {
@@ -1059,7 +1083,9 @@ export default function Toolbar({ wallEditorRef }: { wallEditorRef: any }) {
 
       grandTotal += (p.optimization?.lisDindingSticks || 0) * lisDindingPrice;
       grandTotal += (p.optimization?.lisSikuSticks || 0) * lisSikuPrice;
-      grandTotal += (p.optimization?.hollowSticks || 0) * (materialPrices[`hollow-${wallId}`] || 0);
+      grandTotal +=
+        (p.optimization?.hollowSticks || 0) *
+        (materialPrices[`hollow-${wallId}`] || 0);
     });
 
     manualMaterials.forEach((m) => {
@@ -1651,11 +1677,13 @@ export default function Toolbar({ wallEditorRef }: { wallEditorRef: any }) {
                                       panels * (1 + wastePercentage / 100),
                                     );
                                     return (
-                                      <div key={groupName} className="flex flex-col gap-1.5">
+                                      <div
+                                        key={groupName}
+                                        className="flex flex-col gap-1.5"
+                                      >
                                         <div className="flex items-center gap-4 text-[.8rem] text-[#303030]">
                                           <span>
-                                            Plafon ({groupName}) -{" "}
-                                            {w.name}
+                                            Plafon ({groupName}) - {w.name}
                                           </span>
                                           <span className="font-bold">
                                             {groupTotal} Lembar
@@ -1669,7 +1697,11 @@ export default function Toolbar({ wallEditorRef }: { wallEditorRef: any }) {
                                             <span>Rp</span>
                                             <input
                                               type="number"
-                                              value={groupPrice === 0 ? "" : groupPrice}
+                                              value={
+                                                groupPrice === 0
+                                                  ? ""
+                                                  : groupPrice
+                                              }
                                               onChange={(e) =>
                                                 setMaterialPrice(
                                                   groupPriceId,
@@ -1731,7 +1763,8 @@ export default function Toolbar({ wallEditorRef }: { wallEditorRef: any }) {
                                 <div className="flex justify-end items-center gap-2 text-[.8rem] text-[#303030]">
                                   <span>Subtotal</span>
                                   <span className="font-bold">
-                                    Rp {(p.count * price).toLocaleString("id-ID")}
+                                    Rp{" "}
+                                    {(p.count * price).toLocaleString("id-ID")}
                                   </span>
                                 </div>
                               </div>
@@ -1827,106 +1860,151 @@ export default function Toolbar({ wallEditorRef }: { wallEditorRef: any }) {
                           )}
 
                           {/* Hollow */}
-                          {hollowCount > 0 && (() => {
-                            const bd = p.optimization?.hollowBreakdown;
-                            return (
-                              <>
-                                <div className="flex items-center gap-4 text-[.8rem] text-[#303030] mt-1">
-                                  <span>Hollow 4m ({w.name})</span>
-                                  <span className="font-bold">
-                                    {hollowCount} Batang
-                                  </span>
-                                </div>
-                                {bd && (
-                                  <div className="bg-[#F8F8F8] border border-[#E5E5E5] rounded-[5px] p-2 text-[.75rem] text-[#505050] space-y-1">
-                                    {/* Main ceiling */}
-                                    <div className="font-semibold text-[#303030] text-[.72rem] uppercase tracking-wide mb-0.5">Plafon Utama</div>
-                                    <div className="flex justify-between">
-                                      <span>Perimeter</span>
-                                      <span className="font-medium">{bd.perimeterM.toFixed(2)} m</span>
-                                    </div>
-                                    <div className="flex justify-between">
-                                      <span>Cross (→)</span>
-                                      <span className="font-medium">{bd.crossWidthM.toFixed(2)} m</span>
-                                    </div>
-                                    <div className="flex justify-between">
-                                      <span>Cross (↑)</span>
-                                      <span className="font-medium">{bd.crossLengthM.toFixed(2)} m</span>
-                                    </div>
-                                    <div className="flex justify-between text-[#303030] font-medium">
-                                      <span>Subtotal utama</span>
-                                      <span>{bd.mainCeilingM.toFixed(2)} m</span>
-                                    </div>
-                                    {/* Hangers */}
-                                    <div className="flex justify-between text-[#888] border-t border-[#E5E5E5] pt-1 mt-0.5">
-                                      <span>Gantungan ({bd.hangerCount} titik × {bd.hangerLengthCm}cm)</span>
-                                      <span>{bd.hangerM.toFixed(2)} m</span>
-                                    </div>
-                                    {/* Per-drop */}
-                                    {(bd.drops as Array<{ label: string; frameWidthCm: number; frameLengthCm: number; horizontalM: number; verticalM: number; dropHangerM: number; totalM: number }>).map((d, i) => (
-                                      <div key={i} className="border-t border-[#E5E5E5] pt-1 mt-0.5 space-y-0.5">
-                                        <div className="font-semibold text-[#303030] text-[.72rem] uppercase tracking-wide">{d.label} ({d.frameWidthCm.toFixed(0)} × {d.frameLengthCm.toFixed(0)} cm)</div>
-                                        <div className="flex justify-between">
-                                          <span>Frame atas+bawah</span>
-                                          <span className="font-medium">{d.horizontalM.toFixed(2)} m</span>
-                                        </div>
-                                        <div className="flex justify-between">
-                                          <span>Fascia/vertikal</span>
-                                          <span className="font-medium">{d.verticalM.toFixed(2)} m</span>
-                                        </div>
-                                        <div className="flex justify-between text-[#888]">
-                                          <span>Gantungan drop</span>
-                                          <span>{d.dropHangerM.toFixed(2)} m</span>
-                                        </div>
-                                        <div className="flex justify-between text-[#303030] font-medium">
-                                          <span>Subtotal {d.label}</span>
-                                          <span>{d.totalM.toFixed(2)} m</span>
-                                        </div>
+                          {hollowCount > 0 &&
+                            (() => {
+                              const bd = p.optimization?.hollowBreakdown;
+                              return (
+                                <>
+                                  <div className="flex items-center gap-4 text-[.8rem] text-[#303030] mt-1">
+                                    <span>Hollow 4m ({w.name})</span>
+                                    <span className="font-bold">
+                                      {hollowCount} Batang
+                                    </span>
+                                  </div>
+                                  {bd && (
+                                    <div className="bg-[#F8F8F8] border border-[#E5E5E5] rounded-[5px] p-2 text-[.75rem] text-[#505050] space-y-1">
+                                      {/* Main ceiling */}
+                                      <div className="font-semibold text-[#303030] text-[.72rem] uppercase tracking-wide mb-0.5">
+                                        Plafon Utama
                                       </div>
-                                    ))}
-                                    {/* Grand total */}
-                                    <div className="flex justify-between border-t border-[#E5E5E5] pt-1 mt-0.5 font-bold text-[#303030]">
-                                      <span>Total hollow</span>
-                                      <span>{bd.totalHollowM.toFixed(2)} m</span>
+                                      <div className="flex justify-between">
+                                        <span>Perimeter</span>
+                                        <span className="font-medium">
+                                          {bd.perimeterM.toFixed(2)} m
+                                        </span>
+                                      </div>
+                                      <div className="flex justify-between">
+                                        <span>Cross (→)</span>
+                                        <span className="font-medium">
+                                          {bd.crossWidthM.toFixed(2)} m
+                                        </span>
+                                      </div>
+                                      <div className="flex justify-between">
+                                        <span>Cross (↑)</span>
+                                        <span className="font-medium">
+                                          {bd.crossLengthM.toFixed(2)} m
+                                        </span>
+                                      </div>
+                                      <div className="flex justify-between text-[#303030] font-medium">
+                                        <span>Subtotal utama</span>
+                                        <span>
+                                          {bd.mainCeilingM.toFixed(2)} m
+                                        </span>
+                                      </div>
+                                      {/* Hangers */}
+                                      <div className="flex justify-between text-[#888] border-t border-[#E5E5E5] pt-1 mt-0.5">
+                                        <span>
+                                          Gantungan ({bd.hangerCount} titik ×{" "}
+                                          {bd.hangerLengthCm}cm)
+                                        </span>
+                                        <span>{bd.hangerM.toFixed(2)} m</span>
+                                      </div>
+                                      {/* Per-drop */}
+                                      {(
+                                        bd.drops as Array<{
+                                          label: string;
+                                          frameWidthCm: number;
+                                          frameLengthCm: number;
+                                          horizontalM: number;
+                                          verticalM: number;
+                                          dropHangerM: number;
+                                          totalM: number;
+                                        }>
+                                      ).map((d, i) => (
+                                        <div
+                                          key={i}
+                                          className="border-t border-[#E5E5E5] pt-1 mt-0.5 space-y-0.5"
+                                        >
+                                          <div className="font-semibold text-[#303030] text-[.72rem] uppercase tracking-wide">
+                                            {d.label} (
+                                            {d.frameWidthCm.toFixed(0)} ×{" "}
+                                            {d.frameLengthCm.toFixed(0)} cm)
+                                          </div>
+                                          <div className="flex justify-between">
+                                            <span>Frame atas+bawah</span>
+                                            <span className="font-medium">
+                                              {d.horizontalM.toFixed(2)} m
+                                            </span>
+                                          </div>
+                                          <div className="flex justify-between">
+                                            <span>Fascia/vertikal</span>
+                                            <span className="font-medium">
+                                              {d.verticalM.toFixed(2)} m
+                                            </span>
+                                          </div>
+                                          <div className="flex justify-between text-[#888]">
+                                            <span>Gantungan drop</span>
+                                            <span>
+                                              {d.dropHangerM.toFixed(2)} m
+                                            </span>
+                                          </div>
+                                          <div className="flex justify-between text-[#303030] font-medium">
+                                            <span>Subtotal {d.label}</span>
+                                            <span>{d.totalM.toFixed(2)} m</span>
+                                          </div>
+                                        </div>
+                                      ))}
+                                      {/* Grand total */}
+                                      <div className="flex justify-between border-t border-[#E5E5E5] pt-1 mt-0.5 font-bold text-[#303030]">
+                                        <span>Total hollow</span>
+                                        <span>
+                                          {bd.totalHollowM.toFixed(2)} m
+                                        </span>
+                                      </div>
+                                      <div className="flex justify-between text-[#888]">
+                                        <span>Gap / Spacing</span>
+                                        <span>
+                                          {bd.gapCm} cm →{" "}
+                                          {bd.spacingWidthCm.toFixed(1)} ×{" "}
+                                          {bd.spacingLengthCm.toFixed(1)} cm
+                                        </span>
+                                      </div>
                                     </div>
-                                    <div className="flex justify-between text-[#888]">
-                                      <span>Gap / Spacing</span>
-                                      <span>{bd.gapCm} cm → {bd.spacingWidthCm.toFixed(1)} × {bd.spacingLengthCm.toFixed(1)} cm</span>
+                                  )}
+                                  <div className="flex items-center justify-between border border-[#E5E5E5] rounded-[5px] p-2 bg-white">
+                                    <span className="text-[.8rem] text-[#303030]">
+                                      Harga Produk
+                                    </span>
+                                    <div className="flex items-center gap-1 text-[.8rem] text-[#303030]">
+                                      <span>Rp</span>
+                                      <input
+                                        type="number"
+                                        value={
+                                          hollowPrice === 0 ? "" : hollowPrice
+                                        }
+                                        onChange={(e) =>
+                                          setMaterialPrice(
+                                            hollowId,
+                                            Number(e.target.value),
+                                          )
+                                        }
+                                        className="w-24 bg-transparent outline-none font-medium p-0"
+                                        placeholder="0"
+                                      />
                                     </div>
                                   </div>
-                                )}
-                                <div className="flex items-center justify-between border border-[#E5E5E5] rounded-[5px] p-2 bg-white">
-                                  <span className="text-[.8rem] text-[#303030]">
-                                    Harga Produk
-                                  </span>
-                                  <div className="flex items-center gap-1 text-[.8rem] text-[#303030]">
-                                    <span>Rp</span>
-                                    <input
-                                      type="number"
-                                      value={hollowPrice === 0 ? "" : hollowPrice}
-                                      onChange={(e) =>
-                                        setMaterialPrice(
-                                          hollowId,
-                                          Number(e.target.value),
-                                        )
-                                      }
-                                      className="w-24 bg-transparent outline-none font-medium p-0"
-                                      placeholder="0"
-                                    />
+                                  <div className="flex justify-end items-center gap-2 text-[.8rem] text-[#303030]">
+                                    <span>Subtotal</span>
+                                    <span className="font-bold">
+                                      Rp{" "}
+                                      {(
+                                        hollowCount * hollowPrice
+                                      ).toLocaleString("id-ID")}
+                                    </span>
                                   </div>
-                                </div>
-                                <div className="flex justify-end items-center gap-2 text-[.8rem] text-[#303030]">
-                                  <span>Subtotal</span>
-                                  <span className="font-bold">
-                                    Rp{" "}
-                                    {(hollowCount * hollowPrice).toLocaleString(
-                                      "id-ID",
-                                    )}
-                                  </span>
-                                </div>
-                              </>
-                            );
-                          })()}
+                                </>
+                              );
+                            })()}
                         </div>
                       );
                     }
@@ -2192,62 +2270,136 @@ export default function Toolbar({ wallEditorRef }: { wallEditorRef: any }) {
                                       </div>
                                     </div>
                                   )}
-                                  {ceilingData.optimization.hollowSticks >
-                                    0 && (() => {
-                                    const bd = ceilingData.optimization.hollowBreakdown;
-                                    return (
-                                      <div className="py-3 border-t border-[#E5E5E5]">
-                                        <div className="flex justify-between items-center mb-1">
-                                          <span className="text-[#A3A3A3] text-[.8rem]">Hollow (4m)</span>
-                                          <div className="text-[#303030] text-[.8rem] font-bold">
-                                            {ceilingData.optimization.hollowSticks} btg
+                                  {ceilingData.optimization.hollowSticks > 0 &&
+                                    (() => {
+                                      const bd =
+                                        ceilingData.optimization
+                                          .hollowBreakdown;
+                                      return (
+                                        <div className="py-3 border-t border-[#E5E5E5]">
+                                          <div className="flex justify-between items-center mb-1">
+                                            <span className="text-[#A3A3A3] text-[.8rem]">
+                                              Hollow (4m)
+                                            </span>
+                                            <div className="text-[#303030] text-[.8rem] font-bold">
+                                              {
+                                                ceilingData.optimization
+                                                  .hollowSticks
+                                              }{" "}
+                                              btg
+                                            </div>
                                           </div>
-                                        </div>
-                                        {bd && (
-                                          <div className="text-[.72rem] text-[#888] space-y-0.5 mt-1">
-                                            <div className="text-[#505050] font-semibold uppercase tracking-wide text-[.68rem]">Plafon Utama</div>
-                                            <div className="flex justify-between">
-                                              <span>Perimeter</span>
-                                              <span>{bd.perimeterM.toFixed(2)} m</span>
-                                            </div>
-                                            <div className="flex justify-between">
-                                              <span>Cross (→)</span>
-                                              <span>{bd.crossWidthM.toFixed(2)} m</span>
-                                            </div>
-                                            <div className="flex justify-between">
-                                              <span>Cross (↑)</span>
-                                              <span>{bd.crossLengthM.toFixed(2)} m</span>
-                                            </div>
-                                            <div className="flex justify-between font-medium text-[#505050]">
-                                              <span>Subtotal utama</span>
-                                              <span>{bd.mainCeilingM.toFixed(2)} m</span>
-                                            </div>
-                                            <div className="flex justify-between border-t border-[#EBEBEB] pt-0.5 mt-0.5">
-                                              <span>Gantungan ({bd.hangerCount} × {bd.hangerLengthCm}cm)</span>
-                                              <span>{bd.hangerM.toFixed(2)} m</span>
-                                            </div>
-                                            {(bd.drops as Array<{ label: string; frameWidthCm: number; frameLengthCm: number; horizontalM: number; verticalM: number; dropHangerM: number; totalM: number }>).map((d, i) => (
-                                              <div key={i} className="border-t border-[#EBEBEB] pt-0.5 mt-0.5 space-y-0.5">
-                                                <div className="text-[#505050] font-semibold uppercase tracking-wide text-[.68rem]">{d.label} ({d.frameWidthCm.toFixed(0)}×{d.frameLengthCm.toFixed(0)} cm)</div>
-                                                <div className="flex justify-between"><span>Frame atas+bawah</span><span>{d.horizontalM.toFixed(2)} m</span></div>
-                                                <div className="flex justify-between"><span>Fascia</span><span>{d.verticalM.toFixed(2)} m</span></div>
-                                                <div className="flex justify-between"><span>Gantungan drop</span><span>{d.dropHangerM.toFixed(2)} m</span></div>
-                                                <div className="flex justify-between font-medium text-[#505050]"><span>Subtotal</span><span>{d.totalM.toFixed(2)} m</span></div>
+                                          {bd && (
+                                            <div className="text-[.72rem] text-[#888] space-y-0.5 mt-1">
+                                              <div className="text-[#505050] font-semibold uppercase tracking-wide text-[.68rem]">
+                                                Plafon Utama
                                               </div>
-                                            ))}
-                                            <div className="flex justify-between border-t border-[#EBEBEB] pt-0.5 mt-0.5 font-bold text-[#303030]">
-                                              <span>Total</span>
-                                              <span>{bd.totalHollowM.toFixed(2)} m</span>
+                                              <div className="flex justify-between">
+                                                <span>Perimeter</span>
+                                                <span>
+                                                  {bd.perimeterM.toFixed(2)} m
+                                                </span>
+                                              </div>
+                                              <div className="flex justify-between">
+                                                <span>Cross (→)</span>
+                                                <span>
+                                                  {bd.crossWidthM.toFixed(2)} m
+                                                </span>
+                                              </div>
+                                              <div className="flex justify-between">
+                                                <span>Cross (↑)</span>
+                                                <span>
+                                                  {bd.crossLengthM.toFixed(2)} m
+                                                </span>
+                                              </div>
+                                              <div className="flex justify-between font-medium text-[#505050]">
+                                                <span>Subtotal utama</span>
+                                                <span>
+                                                  {bd.mainCeilingM.toFixed(2)} m
+                                                </span>
+                                              </div>
+                                              <div className="flex justify-between border-t border-[#EBEBEB] pt-0.5 mt-0.5">
+                                                <span>
+                                                  Gantungan ({bd.hangerCount} ×{" "}
+                                                  {bd.hangerLengthCm}cm)
+                                                </span>
+                                                <span>
+                                                  {bd.hangerM.toFixed(2)} m
+                                                </span>
+                                              </div>
+                                              {(
+                                                bd.drops as Array<{
+                                                  label: string;
+                                                  frameWidthCm: number;
+                                                  frameLengthCm: number;
+                                                  horizontalM: number;
+                                                  verticalM: number;
+                                                  dropHangerM: number;
+                                                  totalM: number;
+                                                }>
+                                              ).map((d, i) => (
+                                                <div
+                                                  key={i}
+                                                  className="border-t border-[#EBEBEB] pt-0.5 mt-0.5 space-y-0.5"
+                                                >
+                                                  <div className="text-[#505050] font-semibold uppercase tracking-wide text-[.68rem]">
+                                                    {d.label} (
+                                                    {d.frameWidthCm.toFixed(0)}×
+                                                    {d.frameLengthCm.toFixed(0)}{" "}
+                                                    cm)
+                                                  </div>
+                                                  <div className="flex justify-between">
+                                                    <span>
+                                                      Frame atas+bawah
+                                                    </span>
+                                                    <span>
+                                                      {d.horizontalM.toFixed(2)}{" "}
+                                                      m
+                                                    </span>
+                                                  </div>
+                                                  <div className="flex justify-between">
+                                                    <span>Fascia</span>
+                                                    <span>
+                                                      {d.verticalM.toFixed(2)} m
+                                                    </span>
+                                                  </div>
+                                                  <div className="flex justify-between">
+                                                    <span>Gantungan drop</span>
+                                                    <span>
+                                                      {d.dropHangerM.toFixed(2)}{" "}
+                                                      m
+                                                    </span>
+                                                  </div>
+                                                  <div className="flex justify-between font-medium text-[#505050]">
+                                                    <span>Subtotal</span>
+                                                    <span>
+                                                      {d.totalM.toFixed(2)} m
+                                                    </span>
+                                                  </div>
+                                                </div>
+                                              ))}
+                                              <div className="flex justify-between border-t border-[#EBEBEB] pt-0.5 mt-0.5 font-bold text-[#303030]">
+                                                <span>Total</span>
+                                                <span>
+                                                  {bd.totalHollowM.toFixed(2)} m
+                                                </span>
+                                              </div>
+                                              <div className="flex justify-between">
+                                                <span>Spacing</span>
+                                                <span>
+                                                  {bd.spacingWidthCm.toFixed(1)}{" "}
+                                                  ×{" "}
+                                                  {bd.spacingLengthCm.toFixed(
+                                                    1,
+                                                  )}{" "}
+                                                  cm
+                                                </span>
+                                              </div>
                                             </div>
-                                            <div className="flex justify-between">
-                                              <span>Spacing</span>
-                                              <span>{bd.spacingWidthCm.toFixed(1)} × {bd.spacingLengthCm.toFixed(1)} cm</span>
-                                            </div>
-                                          </div>
-                                        )}
-                                      </div>
-                                    );
-                                  })()}
+                                          )}
+                                        </div>
+                                      );
+                                    })()}
 
                                   {!wall.ceilingTraps ||
                                   wall.ceilingTraps.length === 0 ? (

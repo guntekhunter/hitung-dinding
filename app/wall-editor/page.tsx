@@ -3,7 +3,15 @@ import { useRef, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import Toolbar from "../components/Toolbar";
 import ColoringToolbar from "../components/ColoringToolbar";
-import { useCanvasStore } from "../store/useCanvasStore";
+import {
+  FloorPlanCanvas,
+  FloorPlanToolbar,
+  FloorPlanWall,
+  FloorPlanOpening,
+  FloorPlanTool,
+  wallLengthMeters,
+} from "../components/FloorPlanEditor";
+import { useCanvasStore, SCALE } from "../store/useCanvasStore";
 
 const WallEditor = dynamic(() => import("../components/WallEditor"), {
   ssr: false,
@@ -14,11 +22,222 @@ const WallEditor = dynamic(() => import("../components/WallEditor"), {
   ),
 });
 
+const Room3DViewer = dynamic(() => import("../components/Room3DViewer"), {
+  ssr: false,
+  loading: () => (
+    <div className="w-full h-full bg-slate-50 flex items-center justify-center">
+      <div className="animate-pulse text-slate-400">Memuat Tampilan 3D...</div>
+    </div>
+  ),
+});
+
 export default function WallEditorPage() {
   const wallEditorRef = useRef<any>(null);
-  const [activeTab, setActiveTab] = useState<"editor" | "coloring">("editor");
+  const [activeTab, setActiveTab] = useState<"floorplan" | "3d" | "editor" | "coloring">("editor");
 
-  const { walls, activeWallId, setActiveWall } = useCanvasStore();
+  const { walls, activeWallId, setActiveWall, generateWallsFromFloorPlan } = useCanvasStore();
+
+  // Floor Plan (Step 1) state
+  const [fpWalls, setFpWalls] = useState<FloorPlanWall[]>([]);
+  const [fpOpenings, setFpOpenings] = useState<FloorPlanOpening[]>([]);
+  const [fpHistory, setFpHistory] = useState<
+    { walls: FloorPlanWall[]; openings: FloorPlanOpening[] }[]
+  >([]);
+  const [fpFuture, setFpFuture] = useState<
+    { walls: FloorPlanWall[]; openings: FloorPlanOpening[] }[]
+  >([]);
+  const [fpTool, setFpTool] = useState<FloorPlanTool>("draw");
+  const [fpSelectedWallId, setFpSelectedWallId] = useState<string | null>(null);
+  const [fpSelectedOpeningId, setFpSelectedOpeningId] = useState<string | null>(null);
+  const [fpDefaultHeight, setFpDefaultHeight] = useState<number>(3);
+
+  const pushFpHistory = () => {
+    setFpHistory((prev) => [...prev.slice(-29), { walls: fpWalls, openings: fpOpenings }]);
+    setFpFuture([]);
+  };
+
+  const handleFpUndo = () => {
+    setFpHistory((prev) => {
+      if (prev.length === 0) return prev;
+      const last = prev[prev.length - 1];
+      setFpFuture((f) => [...f, { walls: fpWalls, openings: fpOpenings }]);
+      setFpWalls(last.walls);
+      setFpOpenings(last.openings);
+      return prev.slice(0, -1);
+    });
+  };
+
+  const handleFpRedo = () => {
+    setFpFuture((prev) => {
+      if (prev.length === 0) return prev;
+      const next = prev[prev.length - 1];
+      setFpHistory((h) => [...h, { walls: fpWalls, openings: fpOpenings }]);
+      setFpWalls(next.walls);
+      setFpOpenings(next.openings);
+      return prev.slice(0, -1);
+    });
+  };
+
+  const handleAddFpWall = (x1: number, y1: number, x2: number, y2: number) => {
+    pushFpHistory();
+    const id = `fp-wall-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setFpWalls((prev) => [
+      ...prev,
+      {
+        id,
+        name: `Dinding ${prev.length + 1}`,
+        x1,
+        y1,
+        x2,
+        y2,
+        heightMeters: fpDefaultHeight,
+      },
+    ]);
+  };
+
+  const handleUpdateFpWall = (
+    id: string,
+    patch: Partial<FloorPlanWall> & { lengthMeters?: number }
+  ) => {
+    setFpWalls((prev) =>
+      prev.map((w) => {
+        if (w.id !== id) return w;
+        if (patch.lengthMeters !== undefined) {
+          const curLen = wallLengthMeters(w) || 1;
+          const ux = (w.x2 - w.x1) / curLen;
+          const uy = (w.y2 - w.y1) / curLen;
+          return {
+            ...w,
+            ...patch,
+            x2: Number((w.x1 + ux * patch.lengthMeters).toFixed(3)),
+            y2: Number((w.y1 + uy * patch.lengthMeters).toFixed(3)),
+          };
+        }
+        return { ...w, ...patch };
+      })
+    );
+  };
+
+  const handleDeleteFpWall = (id: string) => {
+    pushFpHistory();
+    setFpWalls((prev) => prev.filter((w) => w.id !== id));
+    setFpOpenings((prev) => prev.filter((o) => o.wallId !== id));
+    if (fpSelectedWallId === id) setFpSelectedWallId(null);
+  };
+
+  const handleMoveFpJoint = (oldX: number, oldY: number, newX: number, newY: number) => {
+    const tol = 0.05;
+    setFpWalls((prev) =>
+      prev.map((w) => {
+        const match1 = Math.hypot(w.x1 - oldX, w.y1 - oldY) < tol;
+        const match2 = Math.hypot(w.x2 - oldX, w.y2 - oldY) < tol;
+        if (!match1 && !match2) return w;
+        return {
+          ...w,
+          x1: match1 ? newX : w.x1,
+          y1: match1 ? newY : w.y1,
+          x2: match2 ? newX : w.x2,
+          y2: match2 ? newY : w.y2,
+        };
+      })
+    );
+  };
+
+  const handleMoveFpWall = (id: string, dx: number, dy: number) => {
+    setFpWalls((prev) =>
+      prev.map((w) =>
+        w.id === id
+          ? {
+              ...w,
+              x1: Number((w.x1 + dx).toFixed(2)),
+              y1: Number((w.y1 + dy).toFixed(2)),
+              x2: Number((w.x2 + dx).toFixed(2)),
+              y2: Number((w.y2 + dy).toFixed(2)),
+            }
+          : w
+      )
+    );
+  };
+
+  const handleAddFpOpening = (
+    wallId: string,
+    type: "door" | "window" | "opening",
+    offsetMeters: number
+  ) => {
+    const id = `fp-op-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const widthMeters = type === "door" ? 0.9 : type === "window" ? 1.2 : 1.0;
+    const heightMeters = type === "door" ? 2.1 : type === "window" ? 1.2 : 2.2;
+    const sillHeightMeters = type === "window" ? 0.9 : 0;
+    setFpOpenings((prev) => [
+      ...prev,
+      { id, wallId, type, offsetMeters, widthMeters, heightMeters, sillHeightMeters },
+    ]);
+    setFpSelectedOpeningId(id);
+  };
+
+  const handleUpdateFpOpening = (id: string, patch: Partial<FloorPlanOpening>) => {
+    setFpOpenings((prev) => prev.map((o) => (o.id === id ? { ...o, ...patch } : o)));
+  };
+
+  const handleDeleteFpOpening = (id: string) => {
+    setFpOpenings((prev) => prev.filter((o) => o.id !== id));
+    if (fpSelectedOpeningId === id) setFpSelectedOpeningId(null);
+  };
+
+  const handleAddPresetRoom = (width: number, length: number) => {
+    const base = Date.now();
+    const ox = 1;
+    const oy = 1;
+    const newWalls: FloorPlanWall[] = [
+      { id: `fp-wall-${base}-1`, name: `Dinding ${fpWalls.length + 1}`, x1: ox, y1: oy, x2: ox + width, y2: oy, heightMeters: fpDefaultHeight },
+      { id: `fp-wall-${base}-2`, name: `Dinding ${fpWalls.length + 2}`, x1: ox + width, y1: oy, x2: ox + width, y2: oy + length, heightMeters: fpDefaultHeight },
+      { id: `fp-wall-${base}-3`, name: `Dinding ${fpWalls.length + 3}`, x1: ox + width, y1: oy + length, x2: ox, y2: oy + length, heightMeters: fpDefaultHeight },
+      { id: `fp-wall-${base}-4`, name: `Dinding ${fpWalls.length + 4}`, x1: ox, y1: oy + length, x2: ox, y2: oy, heightMeters: fpDefaultHeight },
+    ];
+    setFpWalls((prev) => [...prev, ...newWalls]);
+  };
+
+  const handleClearFloorPlan = () => {
+    setFpWalls([]);
+    setFpOpenings([]);
+    setFpSelectedWallId(null);
+    setFpSelectedOpeningId(null);
+  };
+
+  const handleGenerateWalls = (mode: "replace" | "append") => {
+    const payload = fpWalls.map((w) => ({
+      name: w.name,
+      lengthMeters: Number(wallLengthMeters(w).toFixed(2)),
+      heightMeters: w.heightMeters,
+      openings: fpOpenings
+        .filter((o) => o.wallId === w.id)
+        .map((o) => ({
+          type: o.type,
+          offsetMeters: o.offsetMeters,
+          widthMeters: o.widthMeters,
+          heightMeters: o.heightMeters,
+          sillHeightMeters: o.sillHeightMeters,
+        })),
+    }));
+    // Build footprint polygon from wall start points (or bounding box fallback)
+    let footprintMeters: { x: number; y: number }[] = [];
+    if (fpWalls.length >= 3) {
+      footprintMeters = fpWalls.map((w) => ({ x: w.x1, y: w.y1 }));
+    } else if (fpWalls.length > 0) {
+      const xs = fpWalls.flatMap((w) => [w.x1, w.x2]);
+      const ys = fpWalls.flatMap((w) => [w.y1, w.y2]);
+      const minX = Math.min(...xs), maxX = Math.max(...xs);
+      const minY = Math.min(...ys), maxY = Math.max(...ys);
+      footprintMeters = [
+        { x: minX, y: minY },
+        { x: maxX, y: minY },
+        { x: maxX, y: maxY },
+        { x: minX, y: maxY },
+      ];
+    }
+    generateWallsFromFloorPlan(payload, mode, footprintMeters);
+    setActiveTab("editor");
+  };
   const currentActiveWall =
     walls.find((w) => w.id === activeWallId) || walls[0];
 
@@ -29,30 +248,199 @@ export default function WallEditorPage() {
     }
   }, [activeWallId, currentActiveWall, setActiveWall]);
 
+  // Sync Design Editor wall dimensions back to Denah 2D
+  const syncSourceRef = useRef<"2d" | "design" | null>(null);
+
+  useEffect(() => {
+    if (syncSourceRef.current === "2d") {
+      syncSourceRef.current = null;
+      return;
+    }
+    if (fpWalls.length === 0) return;
+    setFpWalls((prev) => {
+      let changed = false;
+      const next = prev.map((fpw) => {
+        const dw = walls.find((w) => w.name === fpw.name && w.type === "wall");
+        if (!dw || !dw.isClosed || dw.points.length < 3) return fpw;
+
+        const minX = Math.min(...dw.points.map((p) => p.x));
+        const maxX = Math.max(...dw.points.map((p) => p.x));
+        const minY = Math.min(...dw.points.map((p) => p.y));
+        const maxY = Math.max(...dw.points.map((p) => p.y));
+        const newLen = Number(((maxX - minX) / SCALE).toFixed(2));
+        const newHeight = Number(((maxY - minY) / SCALE).toFixed(2));
+        const oldLen = wallLengthMeters(fpw);
+
+        if (
+          Math.abs(newLen - oldLen) < 0.02 &&
+          Math.abs(newHeight - fpw.heightMeters) < 0.02
+        ) {
+          return fpw;
+        }
+
+        changed = true;
+        const ux = oldLen > 0 ? (fpw.x2 - fpw.x1) / oldLen : 1;
+        const uy = oldLen > 0 ? (fpw.y2 - fpw.y1) / oldLen : 0;
+        return {
+          ...fpw,
+          x2: Number((fpw.x1 + ux * newLen).toFixed(3)),
+          y2: Number((fpw.y1 + uy * newLen).toFixed(3)),
+          heightMeters: newHeight > 0.2 ? newHeight : fpw.heightMeters,
+        };
+      });
+      if (changed) syncSourceRef.current = "design";
+      return changed ? next : prev;
+    });
+  }, [walls]);
+
+  // Sync Denah 2D changes back to Design Editor walls
+  useEffect(() => {
+    if (syncSourceRef.current === "design") {
+      syncSourceRef.current = null;
+      return;
+    }
+    if (fpWalls.length === 0) return;
+    useCanvasStore.setState((state) => {
+      let changed = false;
+      const nextWalls = state.walls.map((w) => {
+        if (w.type !== "wall") return w;
+        const fpw = fpWalls.find((fp) => fp.name === w.name);
+        if (!fpw) return w;
+
+        const newLenPx = Math.max(20, Math.round(wallLengthMeters(fpw) * SCALE));
+        const newHeightPx = Math.max(20, Math.round(fpw.heightMeters * SCALE));
+        const curMinX = w.points.length ? Math.min(...w.points.map((p) => p.x)) : 100;
+        const curMaxX = w.points.length ? Math.max(...w.points.map((p) => p.x)) : 100;
+        const curMinY = w.points.length ? Math.min(...w.points.map((p) => p.y)) : 100;
+        const curMaxY = w.points.length ? Math.max(...w.points.map((p) => p.y)) : 100;
+        const curLenPx = curMaxX - curMinX;
+        const curHeightPx = curMaxY - curMinY;
+
+        const wallOps = fpOpenings.filter((o) => o.wallId === fpw.id);
+        const dimChanged =
+          Math.abs(newLenPx - curLenPx) > 2 || Math.abs(newHeightPx - curHeightPx) > 2;
+        const opsChanged = wallOps.length !== w.openings.length;
+
+        if (!dimChanged && !opsChanged) return w;
+        changed = true;
+
+        const originX = w.points.length ? curMinX : 100;
+        const originY = w.points.length ? curMinY : 100;
+        return {
+          ...w,
+          points: dimChanged
+            ? [
+                { x: originX, y: originY },
+                { x: originX + newLenPx, y: originY },
+                { x: originX + newLenPx, y: originY + newHeightPx },
+                { x: originX, y: originY + newHeightPx },
+              ]
+            : w.points,
+          openings: wallOps.map((op, idx) => ({
+            id: op.id,
+            type: op.type === "window" ? ("window" as const) : ("door" as const),
+            x: originX + Math.round(op.offsetMeters * SCALE),
+            y:
+              originY +
+              Math.max(
+                0,
+                Math.round(
+                  (fpw.heightMeters -
+                    (op.type === "window" ? (op.sillHeightMeters ?? 0.9) : 0) -
+                    op.heightMeters) *
+                    SCALE
+                )
+              ),
+            width: Math.max(10, Math.round(op.widthMeters * SCALE)),
+            height: Math.max(10, Math.round(op.heightMeters * SCALE)),
+            createdAt: Date.now() + idx,
+          })),
+        };
+      });
+      if (changed) syncSourceRef.current = "2d";
+      return changed ? { walls: nextWalls } : state;
+    });
+  }, [fpWalls, fpOpenings]);
+
   return (
     <main className="flex flex-col md:flex-row h-screen overflow-hidden bg-slate-50">
       <div className="flex-1 min-h-0 relative">
-        <WallEditor
-          ref={wallEditorRef}
-          forceColoringMode={activeTab === "coloring"}
-        />
+        {activeTab === "floorplan" ? (
+          <FloorPlanCanvas
+            walls={fpWalls}
+            openings={fpOpenings}
+            activeTool={fpTool}
+            selectedWallId={fpSelectedWallId}
+            selectedOpeningId={fpSelectedOpeningId}
+            defaultWallHeight={fpDefaultHeight}
+            onAddWall={handleAddFpWall}
+            onSelectWall={setFpSelectedWallId}
+            onSelectOpening={setFpSelectedOpeningId}
+            onAddOpening={handleAddFpOpening}
+            onUpdateOpening={handleUpdateFpOpening}
+            onMoveJoint={handleMoveFpJoint}
+            onMoveWall={handleMoveFpWall}
+            onUndo={handleFpUndo}
+            onRedo={handleFpRedo}
+          />
+        ) : activeTab === "3d" ? (
+          <Room3DViewer walls={fpWalls} openings={fpOpenings} designWalls={walls} />
+        ) : (
+          <WallEditor
+            ref={wallEditorRef}
+            forceColoringMode={activeTab === "coloring"}
+          />
+        )}
       </div>
       <div className="h-[60vh] md:h-full border-t md:border-t-0 md:border-l border-[#E5E5E5] flex flex-col w-full md:w-[35%]">
         <div className="flex bg-white border-b border-gray-200 shrink-0">
           <button
-            className={`flex-1 py-3 text-xs font-bold transition-colors ${activeTab === "editor" ? "text-indigo-600 border-b-2 border-indigo-600" : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"}`}
+            className={`flex-1 py-3 text-xs font-bold transition-colors ${activeTab === "floorplan" ? "text-[#7B6DED] border-b-2 border-[#7B6DED]" : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"}`}
+            onClick={() => setActiveTab("floorplan")}
+          >
+            Denah 2D
+          </button>
+          <button
+            className={`flex-1 py-3 text-xs font-bold transition-colors ${activeTab === "3d" ? "text-[#7B6DED] border-b-2 border-[#7B6DED]" : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"}`}
+            onClick={() => setActiveTab("3d")}
+          >
+            Tampilan 3D
+          </button>
+          <button
+            className={`flex-1 py-3 text-xs font-bold transition-colors ${activeTab === "editor" ? "text-[#7B6DED] border-b-2 border-[#7B6DED]" : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"}`}
             onClick={() => setActiveTab("editor")}
           >
             Design Editor
           </button>
           <button
-            className={`flex-1 py-3 text-xs font-bold transition-colors ${activeTab === "coloring" ? "text-indigo-600 border-b-2 border-indigo-600" : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"}`}
+            className={`flex-1 py-3 text-xs font-bold transition-colors ${activeTab === "coloring" ? "text-[#7B6DED] border-b-2 border-[#7B6DED]" : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"}`}
             onClick={() => setActiveTab("coloring")}
           >
             Material & Warna
           </button>
         </div>
         <div className="flex-1 overflow-hidden relative">
+          <div
+            className={`absolute inset-0 overflow-y-auto overflow-x-hidden ${activeTab === "floorplan" || activeTab === "3d" ? "block" : "hidden"}`}
+          >
+            <FloorPlanToolbar
+              walls={fpWalls}
+              openings={fpOpenings}
+              activeTool={fpTool}
+              setActiveTool={setFpTool}
+              selectedWallId={fpSelectedWallId}
+              selectedOpeningId={fpSelectedOpeningId}
+              defaultWallHeight={fpDefaultHeight}
+              setDefaultWallHeight={setFpDefaultHeight}
+              onUpdateWall={handleUpdateFpWall}
+              onDeleteWall={handleDeleteFpWall}
+              onUpdateOpening={handleUpdateFpOpening}
+              onDeleteOpening={handleDeleteFpOpening}
+              onAddPresetRoom={handleAddPresetRoom}
+              onClearAll={handleClearFloorPlan}
+              onGenerateWalls={handleGenerateWalls}
+            />
+          </div>
           <div
             className={`absolute inset-0 overflow-y-auto overflow-x-hidden ${activeTab === "editor" ? "block" : "hidden"}`}
           >

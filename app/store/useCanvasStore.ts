@@ -69,7 +69,7 @@ export type Wall = {
     openings: Opening[];
     lists: ListElement[];
     isWallLocked: boolean;
-    type?: 'wall' | 'ceiling';
+    type?: 'wall' | 'ceiling' | 'floor';
     ceilingPanelWidth?: number;
     ceilingPanelLength?: number;
     ceilingPanelDirection?: 'horizontal' | 'vertical';
@@ -126,9 +126,26 @@ type CanvasState = {
     future: HistoryEntry[];
 
     // Actions
-    addWall: (type?: 'wall' | 'ceiling') => void;
+    addWall: (type?: 'wall' | 'ceiling' | 'floor') => void;
     duplicateWall: (id: string) => void;
     removeWall: (id: string) => void;
+    editWallShape: () => void;
+    generateWallsFromFloorPlan: (
+        planWalls: {
+            name: string;
+            lengthMeters: number;
+            heightMeters: number;
+            openings: {
+                type: 'door' | 'window' | 'opening';
+                offsetMeters: number;
+                widthMeters: number;
+                heightMeters: number;
+                sillHeightMeters?: number;
+            }[];
+        }[],
+        mode?: 'replace' | 'append',
+        footprintMeters?: { x: number; y: number }[]
+    ) => void;
     setActiveWall: (id: string) => void;
     updateWallName: (id: string, name: string) => void;
     setCeilingPanelLength: (id: string, length: number) => void;
@@ -389,7 +406,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
     addWall: (type = 'wall') => {
         const { walls } = get();
-        const prefix = type === 'ceiling' ? 'Plafon' : 'Wall';
+        const prefix = type === 'ceiling' ? 'Plafon' : type === 'floor' ? 'Lantai' : 'Wall';
         const id = `${type}-${Date.now()}`;
         const newWall: Wall = {
             id,
@@ -436,6 +453,116 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         ];
         get()._saveHistory();
         set({ walls: newWalls, activeWallId: newId });
+    },
+
+    editWallShape: () => {
+        const { walls, activeWallId } = get();
+        if (!activeWallId) return;
+        get()._saveHistory();
+        set({
+            walls: walls.map((w) =>
+                w.id === activeWallId
+                    ? { ...w, isClosed: false, isWallLocked: false }
+                    : w
+            ),
+            interactionMode: 'draw',
+        });
+    },
+
+    generateWallsFromFloorPlan: (planWalls, mode = 'replace', footprintMeters) => {
+        if (!planWalls || planWalls.length === 0) return;
+        const { walls } = get();
+        const originX = 100;
+        const originY = 100;
+        const baseTime = Date.now();
+
+        const generatedWalls: Wall[] = planWalls.map((pw, idx) => {
+            const lengthPx = Math.max(20, Math.round(pw.lengthMeters * SCALE));
+            const heightPx = Math.max(20, Math.round(pw.heightMeters * SCALE));
+            const wallId = `wall-fp-${baseTime}-${idx}`;
+
+            const openings: Opening[] = (pw.openings || []).map((op, opIdx) => {
+                const wPx = Math.max(10, Math.round(op.widthMeters * SCALE));
+                const hPx = Math.max(10, Math.round(op.heightMeters * SCALE));
+                const xPx = originX + Math.round(op.offsetMeters * SCALE);
+                const sillMeters = op.type === 'window' ? (op.sillHeightMeters ?? 0.9) : 0;
+                const yPx = originY + Math.max(0, Math.round((pw.heightMeters - sillMeters - op.heightMeters) * SCALE));
+
+                return {
+                    id: `op-fp-${baseTime}-${idx}-${opIdx}`,
+                    type: op.type === 'window' ? 'window' : 'door',
+                    x: xPx,
+                    y: yPx,
+                    width: wPx,
+                    height: hPx,
+                    createdAt: baseTime + opIdx,
+                };
+            });
+
+            return {
+                id: wallId,
+                name: pw.name || `Wall ${idx + 1}`,
+                points: [
+                    { x: originX, y: originY },
+                    { x: originX + lengthPx, y: originY },
+                    { x: originX + lengthPx, y: originY + heightPx },
+                    { x: originX, y: originY + heightPx },
+                ],
+                isClosed: true,
+                designAreas: [],
+                openings,
+                lists: [],
+                isWallLocked: false,
+                type: 'wall',
+            };
+        });
+
+        const extraItems: Wall[] = [];
+        if (footprintMeters && footprintMeters.length >= 3) {
+            const minX = Math.min(...footprintMeters.map(p => p.x));
+            const minY = Math.min(...footprintMeters.map(p => p.y));
+            const fpPoints = footprintMeters.map(p => ({
+                x: originX + Math.round((p.x - minX) * SCALE),
+                y: originY + Math.round((p.y - minY) * SCALE),
+            }));
+            extraItems.push(
+                {
+                    id: `ceiling-fp-${baseTime}`,
+                    name: 'Plafon Ruangan',
+                    points: fpPoints,
+                    isClosed: true,
+                    designAreas: [],
+                    openings: [],
+                    lists: [],
+                    isWallLocked: false,
+                    type: 'ceiling',
+                    ceilingPanelLength: 4,
+                    ceilingPanelWidth: 20,
+                    ceilingPanelDirection: 'vertical',
+                    ceilingTraps: [],
+                },
+                {
+                    id: `floor-fp-${baseTime}`,
+                    name: 'Lantai Ruangan',
+                    points: fpPoints,
+                    isClosed: true,
+                    designAreas: [],
+                    openings: [],
+                    lists: [],
+                    isWallLocked: false,
+                    type: 'floor',
+                }
+            );
+        }
+
+        const allGenerated = [...generatedWalls, ...extraItems];
+        get()._saveHistory();
+        const nextWalls = mode === 'append' ? [...walls, ...allGenerated] : allGenerated;
+        set({
+            walls: nextWalls,
+            activeWallId: generatedWalls[0]?.id || nextWalls[0]?.id || null,
+            interactionMode: 'place',
+        });
     },
 
     removeWall: (id) => {

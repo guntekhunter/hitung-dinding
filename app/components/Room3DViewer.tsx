@@ -1,0 +1,568 @@
+"use client";
+import React, { useMemo, useState } from "react";
+import { Canvas } from "@react-three/fiber";
+import { OrbitControls, Grid } from "@react-three/drei";
+import * as THREE from "three";
+import {
+  FloorPlanWall,
+  FloorPlanOpening,
+  wallLengthMeters,
+} from "./FloorPlanEditor";
+import { Wall, SCALE } from "../store/useCanvasStore";
+
+interface Room3DViewerProps {
+  walls: FloorPlanWall[];
+  openings: FloorPlanOpening[];
+  designWalls?: Wall[];
+}
+
+type ProfilePoint = { x: number; h: number };
+type XZ = { x: number; z: number };
+/** One piece of the roof: height goes from ha (at s = a) to hb (at s = b) */
+type Segment = { a: number; b: number; ha: number; hb: number };
+
+const WALL_THICKNESS = 0.12;
+const FAR = 10000;
+const EPS = 0.001;
+
+/** Top edge of a Design Editor wall, from left to right, following the outline */
+function extractTopProfile(
+  designWall: Wall | undefined,
+  len: number,
+  fallbackHeight: number
+): ProfilePoint[] {
+  const flat = [
+    { x: 0, h: fallbackHeight },
+    { x: len, h: fallbackHeight },
+  ];
+  if (!designWall || !designWall.isClosed || designWall.points.length < 3) {
+    return flat;
+  }
+
+  const pts = designWall.points;
+  const n = pts.length;
+  const minX = Math.min(...pts.map((p) => p.x));
+  const maxX = Math.max(...pts.map((p) => p.x));
+  const maxY = Math.max(...pts.map((p) => p.y));
+  const spanX = Math.max(1, maxX - minX);
+
+  // top-most point on the left edge and on the right edge
+  const topAt = (edgeX: number) => {
+    let best = -1;
+    pts.forEach((p, i) => {
+      if (Math.abs(p.x - edgeX) < 2 && (best < 0 || p.y < pts[best].y)) best = i;
+    });
+    return best;
+  };
+  const left = topAt(minX);
+  const right = topAt(maxX);
+
+  // two ways around the outline; the top edge is the one that stays higher
+  const chain = (step: number) => {
+    const out = [pts[left]];
+    for (let i = left; i !== right; ) {
+      i = (i + step + n) % n;
+      out.push(pts[i]);
+    }
+    return out;
+  };
+  const lowest = (c: typeof pts) => Math.max(...c.map((p) => p.y));
+  const forward = chain(1);
+  const backward = chain(-1);
+  const top = lowest(forward) <= lowest(backward) ? forward : backward;
+
+  const profile: ProfilePoint[] = [];
+  for (const p of top) {
+    let x = ((p.x - minX) / spanX) * len;
+    const prev = profile[profile.length - 1];
+    // snap almost-vertical edges to a true vertical step
+    if (prev && x - prev.x < 0.02) x = prev.x;
+    profile.push({ x, h: Math.max(0.2, (maxY - p.y) / SCALE) });
+  }
+  return profile;
+}
+
+/** Turn the profile into roof segments, extended flat beyond both ends */
+function toSegments(profile: ProfilePoint[]): Segment[] {
+  const first = profile[0];
+  const last = profile[profile.length - 1];
+  const segs: Segment[] = [{ a: -FAR, b: first.x, ha: first.h, hb: first.h }];
+  for (let i = 0; i < profile.length - 1; i++) {
+    const p = profile[i];
+    const q = profile[i + 1];
+    if (q.x - p.x > EPS) segs.push({ a: p.x, b: q.x, ha: p.h, hb: q.h });
+  }
+  segs.push({ a: last.x, b: FAR, ha: last.h, hb: last.h });
+  return segs;
+}
+
+const heightOn = (g: Segment, s: number) =>
+  g.ha + ((g.hb - g.ha) * (s - g.a)) / (g.b - g.a);
+
+const segmentAt = (segs: Segment[], s: number) =>
+  segs.find((g) => s <= g.b) ?? segs[segs.length - 1];
+
+/** Top edge of ANY wall: read the roof height above each point of that wall */
+function wallProfile(
+  wall: FloorPlanWall,
+  segs: Segment[],
+  sOf: (x: number, z: number) => number
+): ProfilePoint[] {
+  const len = wallLengthMeters(wall);
+  const s0 = sOf(wall.x1, wall.y1);
+  const s1 = sOf(wall.x2, wall.y2);
+
+  // wall running across the roof (side wall): flat top
+  if (Math.abs(s1 - s0) < 0.05) {
+    const s = (s0 + s1) / 2;
+    const h = Math.max(
+      heightOn(segmentAt(segs, s - 0.02), s),
+      heightOn(segmentAt(segs, s + 0.02), s)
+    );
+    return [
+      { x: 0, h },
+      { x: len, h },
+    ];
+  }
+
+  const cuts = [0, 1];
+  for (const g of segs) {
+    const t = (g.b - s0) / (s1 - s0);
+    if (t > EPS && t < 1 - EPS) cuts.push(t);
+  }
+  cuts.sort((a, b) => a - b);
+
+  const profile: ProfilePoint[] = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const sa = s0 + (s1 - s0) * cuts[i];
+    const sb = s0 + (s1 - s0) * cuts[i + 1];
+    const g = segmentAt(segs, (sa + sb) / 2);
+    profile.push({ x: cuts[i] * len, h: heightOn(g, sa) });
+    profile.push({ x: cuts[i + 1] * len, h: heightOn(g, sb) });
+  }
+  return profile;
+}
+
+/** Connect the walls end to end to get the room corners in order */
+function roomCorners(walls: FloorPlanWall[]): XZ[] {
+  const rest = walls.slice(1);
+  const corners: XZ[] = [{ x: walls[0].x1, z: walls[0].y1 }];
+  let end: XZ = { x: walls[0].x2, z: walls[0].y2 };
+  while (rest.length) {
+    let best = 0;
+    let flip = false;
+    let bestD = Infinity;
+    rest.forEach((w, i) => {
+      const d1 = Math.hypot(w.x1 - end.x, w.y1 - end.z);
+      const d2 = Math.hypot(w.x2 - end.x, w.y2 - end.z);
+      if (Math.min(d1, d2) < bestD) {
+        bestD = Math.min(d1, d2);
+        best = i;
+        flip = d2 < d1;
+      }
+    });
+    const [w] = rest.splice(best, 1);
+    corners.push(end);
+    end = flip ? { x: w.x1, z: w.y1 } : { x: w.x2, z: w.y2 };
+  }
+  return corners;
+}
+
+/** Keep the part of a polygon where f(point) >= 0 */
+function clip(poly: XZ[], f: (p: XZ) => number): XZ[] {
+  const out: XZ[] = [];
+  poly.forEach((p, i) => {
+    const q = poly[(i + 1) % poly.length];
+    const fp = f(p);
+    const fq = f(q);
+    if (fp >= 0) out.push(p);
+    if (fp >= 0 !== fq >= 0) {
+      const t = fp / (fp - fq);
+      out.push({ x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t });
+    }
+  });
+  return out;
+}
+
+/** Ceiling: one panel per roof segment, plus a vertical face at each step */
+function buildCeiling(
+  corners: XZ[],
+  segs: Segment[],
+  sOf: (x: number, z: number) => number
+): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const add = (p: XZ, h: number) => pos.push(p.x, h, p.z);
+
+  for (const g of segs) {
+    const part = clip(
+      clip(corners, (p) => sOf(p.x, p.z) - g.a),
+      (p) => g.b - sOf(p.x, p.z)
+    );
+    if (part.length < 3) continue;
+    const tris = THREE.ShapeUtils.triangulateShape(
+      part.map((p) => new THREE.Vector2(p.x, p.z)),
+      []
+    );
+    for (const tri of tris) {
+      for (const i of tri) add(part[i], heightOn(g, sOf(part[i].x, part[i].z)));
+    }
+  }
+
+  for (let i = 0; i < segs.length - 1; i++) {
+    const c = segs[i].b;
+    const h1 = segs[i].hb;
+    const h2 = segs[i + 1].ha;
+    if (Math.abs(h1 - h2) < EPS) continue;
+
+    // where the step line crosses the room outline
+    const hits: XZ[] = [];
+    corners.forEach((p, k) => {
+      const q = corners[(k + 1) % corners.length];
+      const sp = sOf(p.x, p.z) - c;
+      const sq = sOf(q.x, q.z) - c;
+      if (sp >= 0 !== sq >= 0) {
+        const t = sp / (sp - sq);
+        hits.push({ x: p.x + (q.x - p.x) * t, z: p.z + (q.z - p.z) * t });
+      }
+    });
+    hits.sort((p, q) => p.x - q.x || p.z - q.z);
+    for (let k = 0; k + 1 < hits.length; k += 2) {
+      const p = hits[k];
+      const q = hits[k + 1];
+      add(p, h1);
+      add(q, h1);
+      add(q, h2);
+      add(p, h1);
+      add(q, h2);
+      add(p, h2);
+    }
+  }
+
+  const geom = new THREE.BufferGeometry();
+  geom.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  geom.computeVertexNormals();
+  return geom;
+}
+
+function WallMesh({
+  wall,
+  openings,
+  wallColor,
+  profile,
+}: {
+  wall: FloorPlanWall;
+  openings: FloorPlanOpening[];
+  wallColor: string;
+  profile: ProfilePoint[];
+}) {
+  const len = wallLengthMeters(wall);
+  const angle = Math.atan2(wall.y2 - wall.y1, wall.x2 - wall.x1);
+  const midX = (wall.x1 + wall.x2) / 2;
+  const midZ = (wall.y1 + wall.y2) / 2;
+
+  const geometry = useMemo(() => {
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0);
+    shape.lineTo(len, 0);
+    for (let i = profile.length - 1; i >= 0; i--) {
+      shape.lineTo(profile[i].x, profile[i].h);
+    }
+    shape.closePath();
+
+    for (const op of openings) {
+      const ox1 = Math.max(0.02, op.offsetMeters);
+      const ox2 = Math.min(len - 0.02, op.offsetMeters + op.widthMeters);
+      if (ox2 <= ox1) continue;
+
+      // keep the hole below the lowest wall height above it
+      const above = profile
+        .filter((p) => p.x >= ox1 && p.x <= ox2)
+        .map((p) => p.h);
+      for (const x of [ox1, ox2]) {
+        for (let i = 0; i < profile.length - 1; i++) {
+          const p = profile[i];
+          const q = profile[i + 1];
+          if (q.x > p.x && x >= p.x && x <= q.x) {
+            above.push(p.h + ((q.h - p.h) * (x - p.x)) / (q.x - p.x));
+          }
+        }
+      }
+
+      const sill = op.type === "window" ? (op.sillHeightMeters ?? 0.9) : 0;
+      const oy1 = Math.max(0.001, sill);
+      const oy2 = Math.min(Math.min(...above) - 0.05, sill + op.heightMeters);
+      if (oy2 <= oy1) continue;
+
+      const hole = new THREE.Path();
+      hole.moveTo(ox1, oy1);
+      hole.lineTo(ox2, oy1);
+      hole.lineTo(ox2, oy2);
+      hole.lineTo(ox1, oy2);
+      hole.closePath();
+      shape.holes.push(hole);
+    }
+
+    const geom = new THREE.ExtrudeGeometry(shape, {
+      depth: WALL_THICKNESS,
+      bevelEnabled: false,
+    });
+    geom.translate(-len / 2, 0, -WALL_THICKNESS / 2);
+    return geom;
+  }, [len, profile, openings]);
+
+  return (
+    <group position={[midX, 0, midZ]} rotation={[0, -angle, 0]}>
+      <mesh geometry={geometry} castShadow receiveShadow>
+        <meshStandardMaterial color={wallColor} roughness={0.85} flatShading />
+      </mesh>
+
+      {/* Glass panes for windows */}
+      {openings
+        .filter((o) => o.type === "window")
+        .map((op) => {
+          const sill = op.sillHeightMeters ?? 0.9;
+          const cx = op.offsetMeters + op.widthMeters / 2 - len / 2;
+          const cy = sill + op.heightMeters / 2;
+          return (
+            <mesh key={op.id} position={[cx, cy, 0]}>
+              <boxGeometry args={[op.widthMeters, op.heightMeters, 0.02]} />
+              <meshStandardMaterial
+                color="#bae6fd"
+                transparent
+                opacity={0.45}
+                roughness={0.1}
+                metalness={0.1}
+              />
+            </mesh>
+          );
+        })}
+    </group>
+  );
+}
+
+export default function Room3DViewer({
+  walls,
+  openings,
+  designWalls = [],
+}: Room3DViewerProps) {
+  const [wallColor, setWallColor] = useState("#f1f5f9");
+  const [floorColor, setFloorColor] = useState("#d6c7b2");
+  const [ceilingColor, setCeilingColor] = useState("#ffffff");
+  const [showCeiling, setShowCeiling] = useState(true);
+  const [showGrid, setShowGrid] = useState(true);
+
+  const bounds = useMemo(() => {
+    if (walls.length === 0) {
+      return { cx: 0, cz: 0, size: 6 };
+    }
+    let minX = Infinity,
+      maxX = -Infinity,
+      minZ = Infinity,
+      maxZ = -Infinity;
+    for (const w of walls) {
+      minX = Math.min(minX, w.x1, w.x2);
+      maxX = Math.max(maxX, w.x1, w.x2);
+      minZ = Math.min(minZ, w.y1, w.y2);
+      maxZ = Math.max(maxZ, w.y1, w.y2);
+    }
+    return {
+      cx: (minX + maxX) / 2,
+      cz: (minZ + maxZ) / 2,
+      size: Math.max(maxX - minX, maxZ - minZ, 4),
+    };
+  }, [walls]);
+
+  // ONE SOURCE OF TRUTH: one roof shape is used by every wall and the ceiling
+  const { wallProfiles, ceilingGeometry, floorGeometry } = useMemo(() => {
+    const profiles = new Map<string, ProfilePoint[]>();
+    if (walls.length === 0) {
+      return {
+        wallProfiles: profiles,
+        ceilingGeometry: null as THREE.BufferGeometry | null,
+        floorGeometry: null as THREE.BufferGeometry | null,
+      };
+    }
+
+    const profileOf = (w: FloorPlanWall) =>
+      extractTopProfile(
+        designWalls.find((d) => d.name === w.name && d.type === "wall"),
+        wallLengthMeters(w),
+        w.heightMeters || 3
+      );
+
+    // main wall = first wall whose top is not flat
+    const mainWall =
+      walls.find((w) => {
+        const hs = profileOf(w).map((p) => p.h);
+        return Math.max(...hs) - Math.min(...hs) > 0.05;
+      }) ?? walls[0];
+
+    const mainLen = wallLengthMeters(mainWall) || 1;
+    const ux = (mainWall.x2 - mainWall.x1) / mainLen;
+    const uz = (mainWall.y2 - mainWall.y1) / mainLen;
+    /** position of a floor point measured along the main wall */
+    const sOf = (x: number, z: number) =>
+      (x - mainWall.x1) * ux + (z - mainWall.y1) * uz;
+
+    const segs = toSegments(profileOf(mainWall));
+    for (const w of walls) profiles.set(w.id, wallProfile(w, segs, sOf));
+
+    let cGeom: THREE.BufferGeometry | null = null;
+    let fGeom: THREE.BufferGeometry | null = null;
+    if (walls.length >= 3) {
+      const corners = roomCorners(walls);
+      cGeom = buildCeiling(corners, segs, sOf);
+
+      const shape = new THREE.Shape(
+        corners.map((p) => new THREE.Vector2(p.x, -p.z))
+      );
+      fGeom = new THREE.ShapeGeometry(shape);
+      fGeom.rotateX(-Math.PI / 2);
+    }
+
+    return {
+      wallProfiles: profiles,
+      ceilingGeometry: cGeom,
+      floorGeometry: fGeom,
+    };
+  }, [walls, designWalls]);
+
+  if (walls.length === 0) {
+    return (
+      <div className="w-full h-full flex flex-col items-center justify-center bg-[#fdfbf7] text-slate-500 p-6 text-center">
+        <p className="text-sm font-bold text-slate-700">
+          Belum ada dinding di Denah 2D
+        </p>
+        <p className="text-xs mt-1 max-w-xs">
+          Silakan gambar dinding terlebih dahulu di tab{" "}
+          <span className="font-semibold text-[#7B6DED]">Denah 2D</span> untuk
+          melihat tampilan 3D ruangan.
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative w-full h-full bg-slate-900">
+      {/* Top-left 3D controls */}
+      <div className="absolute top-3 left-3 z-10 bg-white/95 backdrop-blur border border-slate-200 rounded-xl px-3 py-2 shadow-sm flex flex-wrap items-center gap-3 text-xs text-slate-700">
+        <span className="font-bold text-[#7B6DED]">Tampilan 3D</span>
+        <span className="text-slate-300">|</span>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <span>Dinding:</span>
+          <input
+            type="color"
+            value={wallColor}
+            onChange={(e) => setWallColor(e.target.value)}
+            className="w-5 h-5 rounded cursor-pointer border-0 p-0"
+          />
+        </label>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <span>Lantai:</span>
+          <input
+            type="color"
+            value={floorColor}
+            onChange={(e) => setFloorColor(e.target.value)}
+            className="w-5 h-5 rounded cursor-pointer border-0 p-0"
+          />
+        </label>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <span>Plafon:</span>
+          <input
+            type="color"
+            value={ceilingColor}
+            onChange={(e) => setCeilingColor(e.target.value)}
+            className="w-5 h-5 rounded cursor-pointer border-0 p-0"
+          />
+        </label>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={showCeiling}
+            onChange={(e) => setShowCeiling(e.target.checked)}
+          />
+          <span>Plafon</span>
+        </label>
+        <label className="flex items-center gap-1.5 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={showGrid}
+            onChange={(e) => setShowGrid(e.target.checked)}
+          />
+          <span>Grid</span>
+        </label>
+      </div>
+
+      {/* Bottom-left hint */}
+      <div className="absolute bottom-3 left-3 z-10 bg-black/60 text-white text-[11px] px-3 py-1.5 rounded-lg backdrop-blur">
+        Klik kiri + geser: Putar · Scroll: Zoom · Klik kanan + geser: Geser
+      </div>
+
+      <Canvas
+        shadows
+        camera={{
+          position: [
+            bounds.cx + bounds.size * 0.9,
+            bounds.size * 0.85,
+            bounds.cz + bounds.size * 0.9,
+          ],
+          fov: 45,
+        }}
+      >
+        <color attach="background" args={["#f8fafc"]} />
+        <ambientLight intensity={0.65} />
+        <directionalLight
+          position={[bounds.cx + 6, 12, bounds.cz + 6]}
+          intensity={0.9}
+          castShadow
+        />
+
+        {/* Room Floor Slab */}
+        {floorGeometry && (
+          <mesh geometry={floorGeometry} position={[0, 0.002, 0]} receiveShadow>
+            <meshStandardMaterial
+              color={floorColor}
+              roughness={0.85}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+        )}
+
+        {/* Room Ceiling */}
+        {showCeiling && ceilingGeometry && (
+          <mesh geometry={ceilingGeometry} receiveShadow>
+            <meshStandardMaterial
+              color={ceilingColor}
+              roughness={0.9}
+              side={THREE.DoubleSide}
+              flatShading
+            />
+          </mesh>
+        )}
+        {showGrid && (
+          <Grid
+            position={[bounds.cx, 0.001, bounds.cz]}
+            args={[bounds.size * 2.5, bounds.size * 2.5]}
+            cellSize={0.5}
+            cellColor="#cbd5e1"
+            sectionSize={1}
+            sectionColor="#94a3b8"
+          />
+        )}
+
+        {/* Walls */}
+        {walls.map((w) => (
+          <WallMesh
+            key={w.id}
+            wall={w}
+            openings={openings.filter((o) => o.wallId === w.id)}
+            wallColor={wallColor}
+            profile={wallProfiles.get(w.id)!}
+          />
+        ))}
+
+        <OrbitControls target={[bounds.cx, 1.2, bounds.cz]} />
+      </Canvas>
+    </div>
+  );
+}
