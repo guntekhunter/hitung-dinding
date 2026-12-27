@@ -1,5 +1,5 @@
 "use client";
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
 import { OrbitControls, Grid } from "@react-three/drei";
 import * as THREE from "three";
@@ -8,7 +8,7 @@ import {
   FloorPlanOpening,
   wallLengthMeters,
 } from "./FloorPlanEditor";
-import { Wall, SCALE } from "../store/useCanvasStore";
+import { Wall, Product, SCALE, useCanvasStore } from "../store/useCanvasStore";
 
 interface Room3DViewerProps {
   walls: FloorPlanWall[];
@@ -20,6 +20,13 @@ type ProfilePoint = { x: number; h: number };
 type XZ = { x: number; z: number };
 /** One piece of the roof: height goes from ha (at s = a) to hb (at s = b) */
 type Segment = { a: number; b: number; ha: number; hb: number };
+/** How an image is tiled on a panel: number of tiles and starting position */
+type Tiling = {
+  repeatX: number;
+  repeatY: number;
+  offsetX: number;
+  offsetY: number;
+};
 
 const WALL_THICKNESS = 0.12;
 const FAR = 10000;
@@ -29,7 +36,7 @@ const EPS = 0.001;
 function extractTopProfile(
   designWall: Wall | undefined,
   len: number,
-  fallbackHeight: number
+  fallbackHeight: number,
 ): ProfilePoint[] {
   const flat = [
     { x: 0, h: fallbackHeight },
@@ -50,7 +57,8 @@ function extractTopProfile(
   const topAt = (edgeX: number) => {
     let best = -1;
     pts.forEach((p, i) => {
-      if (Math.abs(p.x - edgeX) < 2 && (best < 0 || p.y < pts[best].y)) best = i;
+      if (Math.abs(p.x - edgeX) < 2 && (best < 0 || p.y < pts[best].y))
+        best = i;
     });
     return best;
   };
@@ -106,7 +114,7 @@ const segmentAt = (segs: Segment[], s: number) =>
 function wallProfile(
   wall: FloorPlanWall,
   segs: Segment[],
-  sOf: (x: number, z: number) => number
+  sOf: (x: number, z: number) => number,
 ): ProfilePoint[] {
   const len = wallLengthMeters(wall);
   const s0 = sOf(wall.x1, wall.y1);
@@ -117,7 +125,7 @@ function wallProfile(
     const s = (s0 + s1) / 2;
     const h = Math.max(
       heightOn(segmentAt(segs, s - 0.02), s),
-      heightOn(segmentAt(segs, s + 0.02), s)
+      heightOn(segmentAt(segs, s + 0.02), s),
     );
     return [
       { x: 0, h },
@@ -188,7 +196,7 @@ function clip(poly: XZ[], f: (p: XZ) => number): XZ[] {
 function buildCeiling(
   corners: XZ[],
   segs: Segment[],
-  sOf: (x: number, z: number) => number
+  sOf: (x: number, z: number) => number,
 ): THREE.BufferGeometry {
   const pos: number[] = [];
   const add = (p: XZ, h: number) => pos.push(p.x, h, p.z);
@@ -196,12 +204,12 @@ function buildCeiling(
   for (const g of segs) {
     const part = clip(
       clip(corners, (p) => sOf(p.x, p.z) - g.a),
-      (p) => g.b - sOf(p.x, p.z)
+      (p) => g.b - sOf(p.x, p.z),
     );
     if (part.length < 3) continue;
     const tris = THREE.ShapeUtils.triangulateShape(
       part.map((p) => new THREE.Vector2(p.x, p.z)),
-      []
+      [],
     );
     for (const tri of tris) {
       for (const i of tri) add(part[i], heightOn(g, sOf(part[i].x, part[i].z)));
@@ -244,17 +252,193 @@ function buildCeiling(
   return geom;
 }
 
+function resolveTextureUrl(val?: string): string | null {
+  if (!val) return null;
+  let s = val.trim();
+  if (s.startsWith("url(") && s.endsWith(")")) {
+    s = s
+      .slice(4, -1)
+      .trim()
+      .replace(/^["']|["']$/g, "");
+  }
+  if (
+    s.startsWith("http") ||
+    s.startsWith("/") ||
+    s.startsWith("data:image") ||
+    s.startsWith("blob:")
+  ) {
+    return s;
+  }
+  if (/\.(png|jpe?g|webp|gif|svg)(\?.*)?$/i.test(s)) {
+    return `/${s}`;
+  }
+  return null;
+}
+
+/** Each image is downloaded once; every material gets its own clone of it */
+const textureCache = new Map<string, Promise<THREE.Texture>>();
+
+function loadTexture(url: string): Promise<THREE.Texture> {
+  let cached = textureCache.get(url);
+  if (!cached) {
+    const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin("anonymous");
+    cached = loader.loadAsync(url).catch((err) => {
+      // Fallback via Next.js same-origin image proxy if remote CORS blocks WebGL
+      if (!url.startsWith("http")) throw err;
+      return loader.loadAsync(
+        `/_next/image?url=${encodeURIComponent(url)}&w=640&q=75`,
+      );
+    });
+    // forget failed loads so they can be retried
+    cached.catch(() => textureCache.delete(url));
+    textureCache.set(url, cached);
+  }
+  return cached;
+}
+
+function PanelMaterial({
+  colorOrUrl,
+  repeatX = 1,
+  repeatY = 1,
+  offsetX = 0,
+  offsetY = 0,
+  roughness = 0.75,
+}: Partial<Tiling> & {
+  colorOrUrl?: string;
+  roughness?: number;
+}) {
+  const texUrl = resolveTextureUrl(colorOrUrl);
+  const [texture, setTexture] = useState<THREE.Texture | null>(null);
+
+  useEffect(() => {
+    if (!texUrl) {
+      setTexture(null);
+      return;
+    }
+    let mounted = true;
+    let copy: THREE.Texture | null = null;
+
+    loadTexture(texUrl)
+      .then((base) => {
+        if (!mounted) return;
+        copy = base.clone();
+        copy.wrapS = THREE.RepeatWrapping;
+        copy.wrapT = THREE.RepeatWrapping;
+        copy.repeat.set(repeatX, repeatY);
+        copy.offset.set(offsetX, offsetY);
+        copy.colorSpace = THREE.SRGBColorSpace;
+        copy.needsUpdate = true;
+        setTexture(copy);
+      })
+      .catch(() => {
+        console.warn("3D texture failed to load:", texUrl);
+        if (mounted) setTexture(null);
+      });
+
+    return () => {
+      mounted = false;
+      copy?.dispose();
+    };
+  }, [texUrl, repeatX, repeatY, offsetX, offsetY]);
+
+  // the keys force a new material, so the shader is rebuilt with the image
+  if (texUrl && texture) {
+    return (
+      <meshStandardMaterial
+        key={texture.uuid}
+        map={texture}
+        color="#ffffff"
+        roughness={roughness}
+      />
+    );
+  }
+  return (
+    <meshStandardMaterial
+      key="flat"
+      color={!texUrl && colorOrUrl ? colorOrUrl : "#cbd5e1"}
+      roughness={roughness}
+    />
+  );
+}
+
+function FlutedPanel3D({
+  x,
+  y,
+  z,
+  width,
+  height,
+  colorOrUrl,
+  innerSign,
+  tiling,
+}: {
+  x: number;
+  y: number;
+  z: number;
+  width: number;
+  height: number;
+  colorOrUrl?: string;
+  innerSign: number;
+  tiling: Tiling;
+}) {
+  const ribPitch = 0.025; // 2.5cm per rib
+  const ribWidth = 0.015;
+  const ribDepth = 0.014;
+  const baseDepth = 0.004;
+  const count = Math.max(1, Math.floor(width / ribPitch));
+
+  return (
+    <group position={[x, y, z]}>
+      {/* Backing plate */}
+      <mesh position={[0, 0, 0]} castShadow receiveShadow>
+        <boxGeometry args={[width, height, baseDepth]} />
+        <PanelMaterial colorOrUrl={colorOrUrl} {...tiling} roughness={0.75} />
+      </mesh>
+      {/* Vertical fluted ribs */}
+      {Array.from({ length: count }).map((_, i) => {
+        const rx = -width / 2 + ribPitch / 2 + i * ribPitch;
+        // each rib shows only its own slice of the panel image
+        const fromLeft = i * ribPitch + (ribPitch - ribWidth) / 2;
+        // the back face of a box is mirrored, so count from the other side
+        const start = innerSign > 0 ? fromLeft : width - fromLeft - ribWidth;
+        return (
+          <mesh
+            key={i}
+            position={[rx, 0, innerSign * (baseDepth / 2 + ribDepth / 2)]}
+            castShadow
+            receiveShadow
+          >
+            <boxGeometry args={[ribWidth, height, ribDepth]} />
+            <PanelMaterial
+              colorOrUrl={colorOrUrl}
+              repeatX={(tiling.repeatX * ribWidth) / width}
+              repeatY={tiling.repeatY}
+              offsetX={tiling.offsetX + (tiling.repeatX * start) / width}
+              offsetY={tiling.offsetY}
+              roughness={0.7}
+            />
+          </mesh>
+        );
+      })}
+    </group>
+  );
+}
+
 function WallMesh({
   wall,
   openings,
   wallColor,
   profile,
+  designWall,
+  products,
   roomCenter,
 }: {
   wall: FloorPlanWall;
   openings: FloorPlanOpening[];
   wallColor: string;
   profile: ProfilePoint[];
+  designWall?: Wall;
+  products: Product[];
   roomCenter: XZ;
 }) {
   const groupRef = useRef<THREE.Group>(null);
@@ -274,7 +458,24 @@ function WallMesh({
       nz = -nz;
     }
     return { x: nx, z: nz };
-  }, [wall.x1, wall.y1, wall.x2, wall.y2, midX, midZ, roomCenter.x, roomCenter.z]);
+  }, [
+    wall.x1,
+    wall.y1,
+    wall.x2,
+    wall.y2,
+    midX,
+    midZ,
+    roomCenter.x,
+    roomCenter.z,
+  ]);
+
+  const innerSign = useMemo(() => {
+    const localPlusZx = -Math.sin(angle);
+    const localPlusZz = Math.cos(angle);
+    return inwardNormal.x * localPlusZx + inwardNormal.z * localPlusZz >= 0
+      ? 1
+      : -1;
+  }, [angle, inwardNormal]);
 
   useFrame(({ camera }) => {
     if (!groupRef.current) return;
@@ -339,6 +540,129 @@ function WallMesh({
       <mesh geometry={geometry} castShadow receiveShadow>
         <meshStandardMaterial color={wallColor} roughness={0.85} flatShading />
       </mesh>
+
+      {/* Design Editor panels, fluted wallpanels, mouldings & textures */}
+      {designWall &&
+        designWall.points.length >= 3 &&
+        (() => {
+          const minX = Math.min(...designWall.points.map((p) => p.x));
+          const maxX = Math.max(...designWall.points.map((p) => p.x));
+          const maxY = Math.max(...designWall.points.map((p) => p.y));
+          const spanX = Math.max(1, maxX - minX);
+          const surfaceZ = innerSign * (WALL_THICKNESS / 2 + 0.003);
+
+          return (
+            <>
+              {designWall.designAreas.map((area) => {
+                const wMeters = (area.width / spanX) * len;
+                const hMeters = area.height / SCALE;
+                const cx =
+                  ((area.x - minX) / spanX) * len + wMeters / 2 - len / 2;
+                const cy =
+                  (maxY - (area.y + area.height)) / SCALE + hMeters / 2;
+                const product = products.find((p) => p.id === area.productId);
+                const pName = (product?.name || "").toLowerCase();
+                const pCat = (product?.category || "").toLowerCase();
+                const colorOrUrl =
+                  area.customColor || product?.color || "#cbd5e1";
+
+                // Same tile size (metres) and starting corner as the 2D editor
+                const tileW = product?.width || 1;
+                const tileH = product?.height || 1;
+                const { patternOffsetX, patternOffsetY } = area as {
+                  patternOffsetX?: number;
+                  patternOffsetY?: number;
+                };
+                const tiling: Tiling = {
+                  repeatX: area.width / SCALE / tileW,
+                  repeatY: hMeters / tileH,
+                  offsetX: (area.x - (patternOffsetX ?? minX)) / SCALE / tileW,
+                  offsetY:
+                    ((patternOffsetY ?? maxY) - (area.y + area.height)) /
+                    SCALE /
+                    tileH,
+                };
+
+                const isFluted =
+                  pName.includes("wallpanel") || pCat.includes("wallpanel");
+                const isMoulding =
+                  pName.includes("moulding") ||
+                  pName.includes("lis") ||
+                  pName.includes("lit");
+
+                if (isFluted) {
+                  return (
+                    <FlutedPanel3D
+                      key={area.id}
+                      x={cx}
+                      y={cy}
+                      z={surfaceZ}
+                      width={wMeters}
+                      height={hMeters}
+                      colorOrUrl={colorOrUrl}
+                      innerSign={innerSign}
+                      tiling={tiling}
+                    />
+                  );
+                }
+
+                const depth = isMoulding ? 0.016 : 0.004;
+                return (
+                  <mesh
+                    key={area.id}
+                    position={[cx, cy, surfaceZ + innerSign * (depth / 2)]}
+                    castShadow
+                    receiveShadow
+                  >
+                    <boxGeometry args={[wMeters, hMeters, depth]} />
+                    <PanelMaterial
+                      colorOrUrl={colorOrUrl}
+                      {...tiling}
+                      roughness={isMoulding ? 0.65 : 0.8}
+                    />
+                  </mesh>
+                );
+              })}
+
+              {/* Moulding / List elements */}
+              {designWall.lists?.map((list) => {
+                const x1m = ((list.x1 - minX) / spanX) * len - len / 2;
+                const x2m = ((list.x2 - minX) / spanX) * len - len / 2;
+                const y1m = (maxY - list.y1) / SCALE;
+                const y2m = (maxY - list.y2) / SCALE;
+                const segLen = Math.hypot(x2m - x1m, y2m - y1m);
+                if (segLen < 0.01) return null;
+                const rotZ = Math.atan2(y2m - y1m, x2m - x1m);
+                const product = products.find((p) => p.id === list.productId);
+                // product.width is already in metres, as in the 2D editor
+                const thickness = product?.width || 0.04;
+                const colorOrUrl = product?.color || "#e2e8f0";
+
+                return (
+                  <mesh
+                    key={list.id}
+                    position={[
+                      (x1m + x2m) / 2,
+                      (y1m + y2m) / 2,
+                      surfaceZ + innerSign * 0.008,
+                    ]}
+                    rotation={[0, 0, rotZ]}
+                    castShadow
+                    receiveShadow
+                  >
+                    <boxGeometry args={[segLen, thickness, 0.016]} />
+                    <PanelMaterial
+                      colorOrUrl={colorOrUrl}
+                      repeatX={segLen}
+                      repeatY={1}
+                      roughness={0.65}
+                    />
+                  </mesh>
+                );
+              })}
+            </>
+          );
+        })()}
 
       {/* Glass panes for windows */}
       {openings
@@ -409,6 +733,7 @@ export default function Room3DViewer({
   openings,
   designWalls = [],
 }: Room3DViewerProps) {
+  const products = useCanvasStore((s) => s.products);
   const [wallColor, setWallColor] = useState("#f1f5f9");
   const [floorColor, setFloorColor] = useState("#d6c7b2");
   const [ceilingColor, setCeilingColor] = useState("#ffffff");
@@ -451,7 +776,7 @@ export default function Room3DViewer({
       extractTopProfile(
         designWalls.find((d) => d.name === w.name && d.type === "wall"),
         wallLengthMeters(w),
-        w.heightMeters || 3
+        w.heightMeters || 3,
       );
 
     // main wall = first wall whose top is not flat
@@ -478,7 +803,7 @@ export default function Room3DViewer({
       cGeom = buildCeiling(corners, segs, sOf);
 
       const shape = new THREE.Shape(
-        corners.map((p) => new THREE.Vector2(p.x, -p.z))
+        corners.map((p) => new THREE.Vector2(p.x, -p.z)),
       );
       fGeom = new THREE.ShapeGeometry(shape);
       fGeom.rotateX(-Math.PI / 2);
@@ -596,7 +921,12 @@ export default function Room3DViewer({
           <CameraCulledSlab
             geometry={ceilingGeometry}
             color={ceilingColor}
-            hideWhenAboveY={Math.max(...Array.from(wallProfiles.values()).flat().map((p) => p.h), 3)}
+            hideWhenAboveY={Math.max(
+              ...Array.from(wallProfiles.values())
+                .flat()
+                .map((p) => p.h),
+              3,
+            )}
             flatShading
           />
         )}
@@ -619,6 +949,10 @@ export default function Room3DViewer({
             openings={openings.filter((o) => o.wallId === w.id)}
             wallColor={wallColor}
             profile={wallProfiles.get(w.id)!}
+            designWall={designWalls.find(
+              (dw) => dw.name === w.name && dw.type === "wall",
+            )}
+            products={products}
             roomCenter={{ x: bounds.cx, z: bounds.cz }}
           />
         ))}
