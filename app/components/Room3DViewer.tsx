@@ -424,6 +424,103 @@ function FlutedPanel3D({
   );
 }
 
+/**
+ * Moulding cross-section: [position across the width, height from the wall]
+ * 0 = outer edge of the frame, 1 = inner edge
+ */
+const MOULDING_PROFILE: [number, number][] = [
+  // fine outer bead
+  [0, 0], [0, 0.22], [0.03, 0.32], [0.08, 0.32], [0.11, 0.22],
+  // second bead
+  [0.14, 0.22], [0.14, 0.42], [0.17, 0.52], [0.22, 0.52], [0.25, 0.42],
+  // groove
+  [0.28, 0.3], [0.33, 0.3],
+  // large rounded body
+  [0.36, 0.55], [0.4, 0.76], [0.46, 0.92], [0.54, 1], [0.62, 0.97],
+  [0.69, 0.86], [0.74, 0.7], [0.77, 0.5],
+  // groove and inner lip
+  [0.79, 0.34], [0.84, 0.34], [0.84, 0.54], [0.88, 0.62], [0.95, 0.62],
+  [1, 0.5], [1, 0],
+];
+
+/**
+ * startSide / endSide: which side of the strip the neighbouring moulding is on
+ * (+1 or -1, local Y). 0 = no neighbour, so that end is cut straight.
+ */
+function MouldingStrip3D({
+  x,
+  y,
+  z,
+  length,
+  width,
+  rotZ,
+  colorOrUrl,
+  innerSign,
+  startSide,
+  endSide,
+}: {
+  x: number;
+  y: number;
+  z: number;
+  length: number;
+  width: number;
+  rotZ: number;
+  colorOrUrl?: string;
+  innerSign: number;
+  startSide: number;
+  endSide: number;
+}) {
+  const geometry = useMemo(() => {
+    const depth = Math.min(0.022, Math.max(0.012, width * 0.35));
+    // the outer edge of the profile faces away from the inside of the frame
+    const inside = startSide || endSide || 1;
+
+    // shape.x = height from the wall, shape.y = across the width
+    const shape = new THREE.Shape(
+      MOULDING_PROFILE.map(
+        ([u, d]) =>
+          new THREE.Vector2(innerSign * d * depth, inside * (u - 0.5) * width),
+      ),
+    );
+
+    const geom = new THREE.ExtrudeGeometry(shape, {
+      depth: length,
+      bevelEnabled: false,
+    });
+    // height -> Z, extrude direction -> X
+    geom.rotateY(-Math.PI / 2);
+    geom.translate(length / 2, 0, 0);
+
+    // 45 degree miter: the inner edge is shorter, the outer edge is longer
+    const pos = geom.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vy = pos.getY(i);
+      pos.setX(
+        i,
+        pos.getX(i) > 0
+          ? length / 2 - endSide * vy
+          : -length / 2 + startSide * vy,
+      );
+    }
+    geom.computeVertexNormals();
+    return geom;
+  }, [length, width, innerSign, startSide, endSide]);
+
+  useEffect(() => () => geometry.dispose(), [geometry]);
+
+  return (
+    <mesh
+      geometry={geometry}
+      position={[x, y, z]}
+      rotation={[0, 0, rotZ]}
+      castShadow
+      receiveShadow
+    >
+      <PanelMaterial colorOrUrl={colorOrUrl} roughness={0.6} />
+    </mesh>
+  );
+}
+
 function WallMesh({
   wall,
   openings,
@@ -634,30 +731,42 @@ function WallMesh({
                 if (segLen < 0.01) return null;
                 const rotZ = Math.atan2(y2m - y1m, x2m - x1m);
                 const product = products.find((p) => p.id === list.productId);
+
+                // look for a moulding that meets this one at each end
+                const sideAt = (px: number, py: number) => {
+                  const near = (ax: number, ay: number) =>
+                    Math.hypot(ax - px, ay - py) / SCALE < 0.01;
+                  for (const other of designWall.lists ?? []) {
+                    if (other.id === list.id) continue;
+                    const atStart = near(other.x1, other.y1);
+                    if (!atStart && !near(other.x2, other.y2)) continue;
+                    const dx =
+                      (((atStart ? other.x2 : other.x1) - px) / spanX) * len;
+                    const dy = (py - (atStart ? other.y2 : other.y1)) / SCALE;
+                    const across = -Math.sin(rotZ) * dx + Math.cos(rotZ) * dy;
+                    if (Math.abs(across) > 0.01) return Math.sign(across);
+                  }
+                  return 0;
+                };
+
                 // product.width is already in metres, as in the 2D editor
                 const thickness = product?.width || 0.04;
                 const colorOrUrl = product?.color || "#e2e8f0";
 
                 return (
-                  <mesh
+                  <MouldingStrip3D
                     key={list.id}
-                    position={[
-                      (x1m + x2m) / 2,
-                      (y1m + y2m) / 2,
-                      surfaceZ + innerSign * 0.008,
-                    ]}
-                    rotation={[0, 0, rotZ]}
-                    castShadow
-                    receiveShadow
-                  >
-                    <boxGeometry args={[segLen, thickness, 0.016]} />
-                    <PanelMaterial
-                      colorOrUrl={colorOrUrl}
-                      repeatX={segLen}
-                      repeatY={1}
-                      roughness={0.65}
-                    />
-                  </mesh>
+                    x={(x1m + x2m) / 2}
+                    y={(y1m + y2m) / 2}
+                    z={surfaceZ}
+                    length={segLen}
+                    width={thickness}
+                    rotZ={rotZ}
+                    colorOrUrl={colorOrUrl}
+                    innerSign={innerSign}
+                    startSide={sideAt(list.x1, list.y1)}
+                    endSide={sideAt(list.x2, list.y2)}
+                  />
                 );
               })}
             </>
