@@ -67,6 +67,22 @@ export type FloorPlanWall = {
 const PX_PER_METER = 60;
 const SNAP_STEP_METERS = 0.25;
 const ENDPOINT_SNAP_METERS = 0.35;
+const WALL_THICKNESS_METERS = 0.15;
+const DIM_OFFSET_PX = 30;
+
+/** Blueprint palette. Change these to retheme the whole canvas. */
+const BP = {
+  paper: "#17305a",
+  gridMinor: "rgba(214,228,255,0.05)",
+  gridMajor: "rgba(214,228,255,0.12)",
+  line: "#dbe4f3",
+  lineSoft: "#8fa3c4",
+  dim: "#e0b84c",
+  select: "#5eead4",
+  selectFill: "#1f4a6e",
+};
+
+const BP_FONT = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
 
 export function wallLengthMeters(w: FloorPlanWall): number {
   return Math.hypot(w.x2 - w.x1, w.y2 - w.y1);
@@ -94,6 +110,303 @@ function projectPointOnSegment(
   const projX = x1 + t * dx;
   const projY = y1 + t * dy;
   return { t, dist: Math.hypot(px - projX, py - projY), x: projX, y: projY };
+}
+
+/** Even-odd ray cast: is the point enclosed by the walls? */
+function isInsideWalls(px: number, py: number, walls: FloorPlanWall[]) {
+  let inside = false;
+  for (const w of walls) {
+    if (w.y1 > py !== w.y2 > py) {
+      const x = w.x1 + ((py - w.y1) / (w.y2 - w.y1)) * (w.x2 - w.x1);
+      if (px < x) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+/** Unit normal of a wall pointing out of the room (used for dimensions & doors). */
+function outwardNormal(w: FloorPlanWall, walls: FloorPlanWall[]) {
+  const len = wallLengthMeters(w) || 1;
+  const nx = -(w.y2 - w.y1) / len;
+  const ny = (w.x2 - w.x1) / len;
+  const mx = (w.x1 + w.x2) / 2;
+  const my = (w.y1 + w.y2) / 2;
+  const plus = isInsideWalls(mx + nx * 0.05, my + ny * 0.05, walls);
+  const minus = isInsideWalls(mx - nx * 0.05, my - ny * 0.05, walls);
+
+  if (plus !== minus) {
+    return plus ? { x: -nx, y: -ny } : { x: nx, y: ny };
+  }
+  // Open shape or interior wall: point away from the average centre
+  const cx = walls.reduce((s, o) => s + o.x1 + o.x2, 0) / (walls.length * 2);
+  const cy = walls.reduce((s, o) => s + o.y1 + o.y2, 0) / (walls.length * 2);
+  return (mx - cx) * nx + (my - cy) * ny >= 0
+    ? { x: nx, y: ny }
+    : { x: -nx, y: -ny };
+}
+
+/**
+ * Distance from a wall to its dimension line. Walls on the outside of the plan
+ * share one dimension line per side, so stepped walls don't cross each other.
+ */
+function dimensionOffsetPx(
+  w: FloorPlanWall,
+  n: { x: number; y: number },
+  walls: FloorPlanWall[],
+  scale: number,
+) {
+  // Angled walls keep their own local dimension line
+  if (Math.abs(n.x) > 0.01 && Math.abs(n.y) > 0.01) return DIM_OFFSET_PX;
+  const mx = (w.x1 + w.x2) / 2;
+  const my = (w.y1 + w.y2) / 2;
+  // Another wall further out (e.g. inside a U shape): stay close to this wall
+  const blocked = walls.some(
+    (o) =>
+      o.id !== w.id &&
+      [0.5, 1, 2, 4, 8, 16].some(
+        (d) =>
+          projectPointOnSegment(mx + n.x * d, my + n.y * d, o.x1, o.y1, o.x2, o.y2)
+            .dist < 0.26,
+      ),
+  );
+  if (blocked) return DIM_OFFSET_PX;
+  const edge = Math.max(
+    ...walls.flatMap((o) => [
+      (o.x1 - mx) * n.x + (o.y1 - my) * n.y,
+      (o.x2 - mx) * n.x + (o.y2 - my) * n.y,
+    ]),
+  );
+  return Math.max(0, edge) * scale + DIM_OFFSET_PX;
+}
+
+/** Keep rotated text readable (never upside down). */
+function uprightAngle(deg: number) {
+  const a = ((deg % 360) + 360) % 360;
+  if (a > 90 && a <= 270) return a - 180;
+  return a;
+}
+
+/** Architectural dimension line with extension lines and slash ticks. */
+function DimensionLine({
+  x1,
+  y1,
+  x2,
+  y2,
+  nx,
+  ny,
+  label,
+  color = BP.dim,
+  offset,
+}: {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  nx: number;
+  ny: number;
+  label: string;
+  color?: string;
+  offset: number;
+}) {
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  if (len < 1) return null;
+  const ux = (x2 - x1) / len;
+  const uy = (y2 - y1) / len;
+  const ax = x1 + nx * offset;
+  const ay = y1 + ny * offset;
+  const bx = x2 + nx * offset;
+  const by = y2 + ny * offset;
+  const tx = (ux + nx) * 4;
+  const ty = (uy + ny) * 4;
+  const angle = uprightAngle((Math.atan2(uy, ux) * 180) / Math.PI);
+
+  return (
+    <g stroke={color} strokeWidth={1} pointerEvents="none">
+      {[
+        [x1, y1, ax, ay],
+        [x2, y2, bx, by],
+      ].map(([px, py, qx, qy], i) => (
+        <line
+          key={i}
+          x1={px + nx * 10}
+          y1={py + ny * 10}
+          x2={qx + nx * 5}
+          y2={qy + ny * 5}
+          opacity={0.55}
+        />
+      ))}
+      <line x1={ax} y1={ay} x2={bx} y2={by} />
+      <line x1={ax - tx} y1={ay - ty} x2={ax + tx} y2={ay + ty} />
+      <line x1={bx - tx} y1={by - ty} x2={bx + tx} y2={by + ty} />
+      <text
+        transform={`translate(${(ax + bx) / 2 + nx * 9}, ${(ay + by) / 2 + ny * 9}) rotate(${angle})`}
+        textAnchor="middle"
+        dominantBaseline="central"
+        fontSize={11}
+        fontFamily={BP_FONT}
+        fontWeight={600}
+        fill={color}
+        stroke={BP.paper}
+        strokeWidth={4}
+        paintOrder="stroke"
+      >
+        {label}
+      </text>
+    </g>
+  );
+}
+
+/**
+ * Door / window / opening drawn in wall-local coordinates:
+ * x runs along the wall from 0 to `width`, y runs across it.
+ */
+function OpeningSymbol({
+  type,
+  width,
+  thickness,
+  color,
+  flip,
+}: {
+  type: FloorPlanOpening["type"];
+  width: number;
+  thickness: number;
+  color: string;
+  flip: boolean;
+}) {
+  const h = thickness / 2 + 1.5;
+  return (
+    <g stroke={color} strokeWidth={1.3} fill="none">
+      {/* Cut the wall */}
+      <rect x={0} y={-h - 1} width={width} height={h * 2 + 2} fill={BP.paper} stroke="none" />
+      {/* Jambs */}
+      <line x1={0} y1={-h} x2={0} y2={h} />
+      <line x1={width} y1={-h} x2={width} y2={h} />
+
+      {type === "door" && (
+        <g transform={flip ? "scale(1,-1)" : undefined}>
+          <rect x={0} y={0} width={3} height={width} />
+          <path d={`M ${width} 0 A ${width} ${width} 0 0 1 0 ${width}`} opacity={0.65} />
+        </g>
+      )}
+      {type === "window" && (
+        <>
+          <line x1={0} y1={-h} x2={width} y2={-h} />
+          <line x1={0} y1={0} x2={width} y2={0} />
+          <line x1={0} y1={h} x2={width} y2={h} />
+        </>
+      )}
+      {type === "opening" && (
+        <>
+          <line x1={0} y1={-h} x2={width} y2={-h} strokeDasharray="5 4" />
+          <line x1={0} y1={h} x2={width} y2={h} strokeDasharray="5 4" />
+        </>
+      )}
+    </g>
+  );
+}
+
+/** Top-down line art for a furniture piece, centred on (0, 0). */
+function FurnitureSymbol({
+  item,
+  w,
+  l,
+  color,
+  fill,
+}: {
+  item: FloorPlanFurniture;
+  w: number;
+  l: number;
+  color: string;
+  fill: string;
+}) {
+  const key = `${item.category || ""} ${item.name || ""}`.toLowerCase();
+  const is = (re: RegExp) => re.test(key);
+  const inset = Math.min(4, w * 0.08, l * 0.08);
+  const x = -w / 2;
+  const y = -l / 2;
+
+  const outline = (dashed = false) => (
+    <rect
+      x={x}
+      y={y}
+      width={w}
+      height={l}
+      rx={3}
+      fill={fill}
+      strokeDasharray={dashed ? "6 4" : undefined}
+    />
+  );
+
+  let body: React.ReactNode;
+
+  if (is(/\bbed\b|kasur|ranjang/)) {
+    body = (
+      <>
+        {outline()}
+        <rect x={x} y={y} width={w} height={l * 0.05} />
+        {[-0.43, 0.05].map((px) => (
+          <g key={px}>
+            <rect x={w * px} y={y + l * 0.09} width={w * 0.38} height={l * 0.17} rx={5} />
+            <rect x={w * px + 3} y={y + l * 0.09 + 3} width={w * 0.38 - 6} height={l * 0.17 - 6} rx={3} opacity={0.4} />
+          </g>
+        ))}
+        <line x1={x} y1={y + l * 0.33} x2={-x} y2={y + l * 0.33} />
+        {/* Striped bed runner */}
+        <rect x={x} y={l * 0.2} width={w} height={l * 0.18} />
+        {Array.from({ length: 9 }, (_, i) => (
+          <line key={i} x1={x + (w * (i + 1)) / 10} y1={l * 0.2} x2={x + (w * (i + 1)) / 10} y2={l * 0.38} opacity={0.35} />
+        ))}
+      </>
+    );
+  } else if (is(/sofa/)) {
+    body = (
+      <>
+        {outline()}
+        <rect x={x} y={y} width={w} height={l * 0.24} rx={3} />
+        <rect x={x} y={y} width={w * 0.12} height={l} rx={3} />
+        <rect x={-x - w * 0.12} y={y} width={w * 0.12} height={l} rx={3} />
+        <line x1={0} y1={y + l * 0.24} x2={0} y2={-y} opacity={0.6} />
+      </>
+    );
+  } else if (is(/wardrobe|lemari/)) {
+    const count = Math.max(4, Math.floor(w / 7));
+    body = (
+      <>
+        {outline()}
+        <line x1={x + inset} y1={0} x2={-x - inset} y2={0} />
+        {Array.from({ length: count }, (_, i) => {
+          const hx = x + (w * (i + 0.5)) / count;
+          const tilt = i % 3 === 0 ? 3 : -1;
+          return <line key={i} x1={hx - tilt} y1={-l * 0.32} x2={hx + tilt} y2={l * 0.32} />;
+        })}
+      </>
+    );
+  } else if (is(/chair|kursi/)) {
+    body = (
+      <>
+        <rect x={x + w * 0.1} y={y + l * 0.2} width={w * 0.8} height={l * 0.75} rx={6} fill={fill} />
+        <rect x={x} y={y} width={w} height={l * 0.18} rx={4} fill={fill} />
+      </>
+    );
+  } else {
+    // Tables, desks, cabinets. Wall-hung units are dashed (overhead convention).
+    const hung = is(/gantung|wall.?mounted/);
+    body = (
+      <>
+        {outline(hung)}
+        {!is(/table|desk|meja/) && !hung && (
+          <line x1={x} y1={-y - inset * 1.5} x2={-x} y2={-y - inset * 1.5} />
+        )}
+        <rect x={x + inset} y={y + inset} width={w - inset * 2} height={l - inset * 2} rx={2} opacity={0.35} />
+      </>
+    );
+  }
+
+  return (
+    <g stroke={color} strokeWidth={1.3} fill="none">
+      {body}
+    </g>
+  );
 }
 
 interface FloorPlanCanvasProps {
@@ -356,6 +669,7 @@ export function FloorPlanCanvas({
       } else {
         onSelectWall(null);
         onSelectOpening(null);
+        onSelectFurniture?.(null);
       }
     }
   };
@@ -497,10 +811,12 @@ export function FloorPlanCanvas({
   };
 
   const scale = PX_PER_METER * zoom;
+  const wallT = WALL_THICKNESS_METERS * scale;
 
   return (
     <div
-      className="relative w-full h-full bg-[#fdfbf7] select-none overflow-hidden"
+      className="relative w-full h-full select-none overflow-hidden"
+      style={{ backgroundColor: BP.paper }}
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes("application/furniture-item")) {
           e.preventDefault();
@@ -521,11 +837,11 @@ export function FloorPlanCanvas({
       }}
     >
       {/* Top-left floating hint */}
-      <div className="absolute top-3 left-3 z-10 bg-white/90 backdrop-blur border border-slate-200 rounded-lg px-3 py-2 shadow-sm text-xs text-slate-600 flex items-center gap-3">
-        <span className="font-semibold text-indigo-700">
+      <div className="absolute top-3 left-3 z-10 bg-[#0f2344]/90 backdrop-blur border border-white/15 rounded-md px-3 py-2 text-xs text-slate-300 flex items-center gap-3">
+        <span className="font-semibold tracking-wide text-[#e0b84c]">
           Langkah 1: Denah Lantai 2D
         </span>
-        <span className="text-slate-400">|</span>
+        <span className="text-white/25">|</span>
         {activeTool === "draw" && (
           <span>
             {drawStart
@@ -550,19 +866,25 @@ export function FloorPlanCanvas({
         )}
       </div>
 
+      {/* Bottom-left title block */}
+      <div className="absolute bottom-3 left-3 z-10 pointer-events-none border border-white/25 px-3 py-1.5 font-mono text-slate-200">
+        <div className="text-xs font-bold tracking-[0.25em]">DENAH LANTAI</div>
+        <div className="text-[10px] text-slate-400">Satuan: meter · Grid 0,25 m</div>
+      </div>
+
       {/* Bottom-right zoom controls */}
-      <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1 bg-white/90 border border-slate-200 rounded-lg p-1 shadow-sm">
+      <div className="absolute bottom-3 right-3 z-10 flex items-center gap-1 bg-[#0f2344]/90 border border-white/15 rounded-md p-1">
         <button
           type="button"
           onClick={() =>
             setZoom((z) => Math.max(0.4, Number((z - 0.15).toFixed(2))))
           }
-          className="p-1.5 hover:bg-slate-100 rounded text-slate-600"
+          className="p-1.5 hover:bg-white/10 rounded text-slate-300"
           title="Zoom Out"
         >
           <ZoomOut className="w-4 h-4" />
         </button>
-        <span className="text-xs font-medium text-slate-600 px-1.5">
+        <span className="text-xs font-mono text-slate-300 px-1.5">
           {Math.round(zoom * 100)}%
         </span>
         <button
@@ -570,7 +892,7 @@ export function FloorPlanCanvas({
           onClick={() =>
             setZoom((z) => Math.min(2.5, Number((z + 0.15).toFixed(2))))
           }
-          className="p-1.5 hover:bg-slate-100 rounded text-slate-600"
+          className="p-1.5 hover:bg-white/10 rounded text-slate-300"
           title="Zoom In"
         >
           <ZoomIn className="w-4 h-4" />
@@ -598,13 +920,11 @@ export function FloorPlanCanvas({
             width={scale * 0.25}
             height={scale * 0.25}
             patternUnits="userSpaceOnUse"
-            x={pan.x}
-            y={pan.y}
           >
             <path
               d={`M ${scale * 0.25} 0 L 0 0 0 ${scale * 0.25}`}
               fill="none"
-              stroke="#f1ede4"
+              stroke={BP.gridMinor}
               strokeWidth="1"
             />
           </pattern>
@@ -620,8 +940,8 @@ export function FloorPlanCanvas({
             <path
               d={`M ${scale} 0 L 0 0 0 ${scale}`}
               fill="none"
-              stroke="#e5dfd3"
-              strokeWidth="1.2"
+              stroke={BP.gridMajor}
+              strokeWidth="1"
             />
           </pattern>
         </defs>
@@ -629,22 +949,45 @@ export function FloorPlanCanvas({
         <rect width="100%" height="100%" fill="url(#fp-major-grid)" />
 
         <g transform={`translate(${pan.x}, ${pan.y})`}>
-          {/* Drawn walls */}
+          {/* Walls: outline pass then fill pass, so corners join cleanly */}
+          {walls.map((w) => (
+            <line
+              key={w.id}
+              x1={w.x1 * scale}
+              y1={w.y1 * scale}
+              x2={w.x2 * scale}
+              y2={w.y2 * scale}
+              stroke={w.id === selectedWallId ? BP.select : BP.line}
+              strokeWidth={wallT + 3}
+              strokeLinecap="square"
+            />
+          ))}
+          {walls.map((w) => (
+            <line
+              key={w.id}
+              x1={w.x1 * scale}
+              y1={w.y1 * scale}
+              x2={w.x2 * scale}
+              y2={w.y2 * scale}
+              stroke={w.id === selectedWallId ? BP.selectFill : BP.paper}
+              strokeWidth={wallT}
+              strokeLinecap="square"
+            />
+          ))}
+
+          {/* Wall hit areas, dimensions and names */}
           {walls.map((w) => {
             const x1 = w.x1 * scale;
             const y1 = w.y1 * scale;
             const x2 = w.x2 * scale;
             const y2 = w.y2 * scale;
-            const len = wallLengthMeters(w);
-            const isSelected = w.id === selectedWallId;
-            const midX = (x1 + x2) / 2;
-            const midY = (y1 + y2) / 2;
-            const angle = Math.atan2(y2 - y1, x2 - x1);
-            const wallOpenings = openings.filter((o) => o.wallId === w.id);
+            const n = outwardNormal(w, walls);
+            const angle = uprightAngle(
+              (Math.atan2(y2 - y1, x2 - x1) * 180) / Math.PI,
+            );
 
             return (
               <g key={w.id}>
-                {/* Hit area */}
                 <line
                   x1={x1}
                   y1={y1}
@@ -652,16 +995,6 @@ export function FloorPlanCanvas({
                   y2={y2}
                   stroke="transparent"
                   strokeWidth={18}
-                />
-                {/* Wall body */}
-                <line
-                  x1={x1}
-                  y1={y1}
-                  x2={x2}
-                  y2={y2}
-                  stroke={isSelected ? "#7B6DED" : "#1e293b"}
-                  strokeWidth={isSelected ? 10 : 8}
-                  strokeLinecap="round"
                   className={activeTool === "select" ? "cursor-move" : undefined}
                   onPointerDown={(ev) => {
                     if (activeTool === "select" && ev.button === 0) {
@@ -673,214 +1006,184 @@ export function FloorPlanCanvas({
                     }
                   }}
                 />
-                {/* Endpoints (Joints) */}
-                <circle
-                  cx={x1}
-                  cy={y1}
-                  r={activeTool === "select" ? 6 : 4.5}
-                  fill={isSelected ? "#7B6DED" : "#0f172a"}
-                  stroke="#ffffff"
-                  strokeWidth={activeTool === "select" ? 1.5 : 0}
-                  className={activeTool === "select" ? "cursor-grab active:cursor-grabbing" : undefined}
-                  onPointerDown={(ev) => {
-                    if (activeTool === "select" && ev.button === 0) {
-                      ev.stopPropagation();
-                      onSelectWall(w.id);
-                      onSelectOpening(null);
-                      setDragJoint({ x: w.x1, y: w.y1 });
-                    }
-                  }}
+                <DimensionLine
+                  x1={x1}
+                  y1={y1}
+                  x2={x2}
+                  y2={y2}
+                  nx={n.x}
+                  ny={n.y}
+                  label={`${wallLengthMeters(w).toFixed(2)} m`}
+                  offset={dimensionOffsetPx(w, n, walls, scale)}
+                  color={w.id === selectedWallId ? BP.select : BP.dim}
                 />
-                <circle
-                  cx={x2}
-                  cy={y2}
-                  r={activeTool === "select" ? 6 : 4.5}
-                  fill={isSelected ? "#7B6DED" : "#0f172a"}
-                  stroke="#ffffff"
-                  strokeWidth={activeTool === "select" ? 1.5 : 0}
-                  className={activeTool === "select" ? "cursor-grab active:cursor-grabbing" : undefined}
-                  onPointerDown={(ev) => {
-                    if (activeTool === "select" && ev.button === 0) {
-                      ev.stopPropagation();
-                      onSelectWall(w.id);
-                      onSelectOpening(null);
-                      setDragJoint({ x: w.x2, y: w.y2 });
-                    }
-                  }}
-                />
-
-                {/* Openings on this wall */}
-                {wallOpenings.map((op) => {
-                  const ux = len > 0 ? (w.x2 - w.x1) / len : 1;
-                  const uy = len > 0 ? (w.y2 - w.y1) / len : 0;
-                  const ox1 = (w.x1 + ux * op.offsetMeters) * scale;
-                  const oy1 = (w.y1 + uy * op.offsetMeters) * scale;
-                  const ox2 =
-                    (w.x1 + ux * (op.offsetMeters + op.widthMeters)) * scale;
-                  const oy2 =
-                    (w.y1 + uy * (op.offsetMeters + op.widthMeters)) * scale;
-                  const isOpSelected = op.id === selectedOpeningId;
-
-                  const strokeColor =
-                    op.type === "door"
-                      ? "#16a34a"
-                      : op.type === "window"
-                        ? "#0284c7"
-                        : "#d97706";
-
-                  return (
-                    <g
-                      key={op.id}
-                      onPointerDown={(ev) => {
-                        if (activeTool === "select" && ev.button === 0) {
-                          ev.stopPropagation();
-                          onSelectOpening(op.id);
-                          onSelectWall(w.id);
-                          const rawPt = clientToMeters(
-                            ev.clientX,
-                            ev.clientY,
-                            false,
-                          );
-                          const proj = projectPointOnSegment(
-                            rawPt.x,
-                            rawPt.y,
-                            w.x1,
-                            w.y1,
-                            w.x2,
-                            w.y2,
-                          );
-                          const distAlongWall = proj.t * len;
-                          setDragOpening({
-                            id: op.id,
-                            wallId: w.id,
-                            mode: "move",
-                            grabOffsetMeters: distAlongWall - op.offsetMeters,
-                            initialOffset: op.offsetMeters,
-                            initialWidth: op.widthMeters,
-                          });
-                        }
-                      }}
-                      className={
-                        activeTool === "select"
-                          ? "cursor-grab active:cursor-grabbing"
-                          : "cursor-pointer"
-                      }
-                    >
-                      <line
-                        x1={ox1}
-                        y1={oy1}
-                        x2={ox2}
-                        y2={oy2}
-                        stroke="#fdfbf7"
-                        strokeWidth={12}
-                      />
-                      <line
-                        x1={ox1}
-                        y1={oy1}
-                        x2={ox2}
-                        y2={oy2}
-                        stroke={strokeColor}
-                        strokeWidth={isOpSelected ? 7 : 5}
-                        strokeDasharray={
-                          op.type === "opening" ? "5 4" : undefined
-                        }
-                      />
-                      {isOpSelected && (
-                        <>
-                          <circle
-                            cx={ox1}
-                            cy={oy1}
-                            r={6}
-                            fill="#ffffff"
-                            stroke={strokeColor}
-                            strokeWidth={2.5}
-                            className="cursor-ew-resize"
-                            onPointerDown={(ev) => {
-                              if (ev.button !== 0) return;
-                              ev.stopPropagation();
-                              setDragOpening({
-                                id: op.id,
-                                wallId: w.id,
-                                mode: "resize-start",
-                                grabOffsetMeters: 0,
-                                initialOffset: op.offsetMeters,
-                                initialWidth: op.widthMeters,
-                              });
-                            }}
-                          />
-                          <circle
-                            cx={ox2}
-                            cy={oy2}
-                            r={6}
-                            fill="#ffffff"
-                            stroke={strokeColor}
-                            strokeWidth={2.5}
-                            className="cursor-ew-resize"
-                            onPointerDown={(ev) => {
-                              if (ev.button !== 0) return;
-                              ev.stopPropagation();
-                              setDragOpening({
-                                id: op.id,
-                                wallId: w.id,
-                                mode: "resize-end",
-                                grabOffsetMeters: 0,
-                                initialOffset: op.offsetMeters,
-                                initialWidth: op.widthMeters,
-                              });
-                            }}
-                          />
-                        </>
-                      )}
-                    </g>
-                  );
-                })}
-
-                {/* Dimension label */}
-                <g transform={`translate(${midX}, ${midY})`}>
-                  <rect
-                    x={-34}
-                    y={-22}
-                    width={68}
-                    height={18}
-                    rx={4}
-                    fill={isSelected ? "#4f46e5" : "#ffffff"}
-                    stroke={isSelected ? "#4f46e5" : "#cbd5e1"}
-                    strokeWidth={1}
-                  />
-                  <text
-                    x={0}
-                    y={-10}
-                    textAnchor="middle"
-                    fontSize={10}
-                    fontWeight={600}
-                    fill={isSelected ? "#ffffff" : "#334155"}
-                  >
-                    {len.toFixed(2)} m
-                  </text>
-                </g>
-
-                {/* Wall name tag */}
+                {/* Name is hidden when the wall is too short to fit it */}
+                {Math.hypot(x2 - x1, y2 - y1) > w.name.length * 7 + 8 && (
                 <text
-                  x={midX - Math.sin(angle) * 16}
-                  y={midY + Math.cos(angle) * 16}
+                  transform={`translate(${(x1 + x2) / 2 - n.x * 15}, ${(y1 + y2) / 2 - n.y * 15}) rotate(${angle})`}
                   textAnchor="middle"
-                  fontSize={10}
-                  fontWeight={600}
-                  fill="#64748b"
+                  dominantBaseline="central"
+                  fontSize={9}
+                  fontFamily={BP_FONT}
+                  letterSpacing={1}
+                  fill={BP.lineSoft}
+                  pointerEvents="none"
                 >
-                  {w.name}
+                  {w.name.toUpperCase()}
                 </text>
+                )}
               </g>
             );
           })}
+
+          {/* Doors, windows, openings */}
+          {openings.map((op) => {
+            const w = walls.find((wall) => wall.id === op.wallId);
+            if (!w) return null;
+            const len = wallLengthMeters(w);
+            const ux = len > 0 ? (w.x2 - w.x1) / len : 1;
+            const uy = len > 0 ? (w.y2 - w.y1) / len : 0;
+            const ox1 = (w.x1 + ux * op.offsetMeters) * scale;
+            const oy1 = (w.y1 + uy * op.offsetMeters) * scale;
+            const widthPx = op.widthMeters * scale;
+            const ox2 = ox1 + ux * widthPx;
+            const oy2 = oy1 + uy * widthPx;
+            const isOpSelected = op.id === selectedOpeningId;
+            const color = isOpSelected ? BP.select : BP.line;
+            // Doors swing into the room
+            const n = outwardNormal(w, walls);
+            const flip = -uy * n.x + ux * n.y > 0;
+
+            const startResize =
+              (mode: "resize-start" | "resize-end") =>
+              (ev: React.PointerEvent) => {
+                if (ev.button !== 0) return;
+                ev.stopPropagation();
+                setDragOpening({
+                  id: op.id,
+                  wallId: w.id,
+                  mode,
+                  grabOffsetMeters: 0,
+                  initialOffset: op.offsetMeters,
+                  initialWidth: op.widthMeters,
+                });
+              };
+
+            return (
+              <g
+                key={op.id}
+                onPointerDown={(ev) => {
+                  if (activeTool === "select" && ev.button === 0) {
+                    ev.stopPropagation();
+                    onSelectOpening(op.id);
+                    onSelectWall(w.id);
+                    const rawPt = clientToMeters(ev.clientX, ev.clientY, false);
+                    const proj = projectPointOnSegment(
+                      rawPt.x,
+                      rawPt.y,
+                      w.x1,
+                      w.y1,
+                      w.x2,
+                      w.y2,
+                    );
+                    setDragOpening({
+                      id: op.id,
+                      wallId: w.id,
+                      mode: "move",
+                      grabOffsetMeters: proj.t * len - op.offsetMeters,
+                      initialOffset: op.offsetMeters,
+                      initialWidth: op.widthMeters,
+                    });
+                  }
+                }}
+                className={
+                  activeTool === "select"
+                    ? "cursor-grab active:cursor-grabbing"
+                    : "cursor-pointer"
+                }
+              >
+                <g
+                  transform={`translate(${ox1}, ${oy1}) rotate(${(Math.atan2(uy, ux) * 180) / Math.PI})`}
+                >
+                  <OpeningSymbol
+                    type={op.type}
+                    width={widthPx}
+                    thickness={wallT}
+                    color={color}
+                    flip={flip}
+                  />
+                </g>
+                {isOpSelected && (
+                  <>
+                    <circle
+                      cx={ox1}
+                      cy={oy1}
+                      r={5}
+                      fill={BP.paper}
+                      stroke={BP.select}
+                      strokeWidth={2}
+                      className="cursor-ew-resize"
+                      onPointerDown={startResize("resize-start")}
+                    />
+                    <circle
+                      cx={ox2}
+                      cy={oy2}
+                      r={5}
+                      fill={BP.paper}
+                      stroke={BP.select}
+                      strokeWidth={2}
+                      className="cursor-ew-resize"
+                      onPointerDown={startResize("resize-end")}
+                    />
+                  </>
+                )}
+              </g>
+            );
+          })}
+
+          {/* Joints (only needed while editing) */}
+          {activeTool === "select" &&
+            walls.map((w) =>
+              [
+                { x: w.x1, y: w.y1 },
+                { x: w.x2, y: w.y2 },
+              ].map((p, i) => (
+                <circle
+                  key={`${w.id}-${i}`}
+                  cx={p.x * scale}
+                  cy={p.y * scale}
+                  r={4.5}
+                  fill={w.id === selectedWallId ? BP.select : BP.paper}
+                  stroke={w.id === selectedWallId ? BP.select : BP.line}
+                  strokeWidth={1.5}
+                  className="cursor-grab active:cursor-grabbing"
+                  onPointerDown={(ev) => {
+                    if (ev.button === 0) {
+                      ev.stopPropagation();
+                      onSelectWall(w.id);
+                      onSelectOpening(null);
+                      setDragJoint(p);
+                    }
+                  }}
+                />
+              )),
+            )}
 
           {/* Placed Furniture (2D Top View) */}
           {furniture.map((item) => {
             const wPx = item.widthMeters * scale;
             const lPx = item.lengthMeters * scale;
             const isSel = item.id === selectedFurnitureId;
-            const cat = (item.category || "").toLowerCase();
-            const stroke = isSel ? "#7B6DED" : "#334155";
+            const color = isSel ? BP.select : BP.line;
+
+            // Label stays upright and is trimmed to the space available
+            const sideways = Math.abs(item.rotationDeg % 180) === 90;
+            const room = sideways ? lPx : wPx;
+            const maxChars = Math.max(3, Math.floor((room - 6) / 5.5));
+            const label =
+              item.name.length > maxChars
+                ? `${item.name.slice(0, maxChars - 1)}…`
+                : item.name;
 
             return (
               <g
@@ -903,129 +1206,26 @@ export function FloorPlanCanvas({
                   }
                 }}
               >
-                {/* Outer bounding box */}
-                <rect
-                  x={-wPx / 2}
-                  y={-lPx / 2}
-                  width={wPx}
-                  height={lPx}
-                  rx={4}
-                  fill={isSel ? "#ede9fe" : "#f8fafc"}
-                  stroke={stroke}
-                  strokeWidth={isSel ? 2.5 : 1.5}
+                <title>{item.name}</title>
+                <FurnitureSymbol
+                  item={item}
+                  w={wPx}
+                  l={lPx}
+                  color={color}
+                  fill={isSel ? BP.selectFill : BP.paper}
                 />
-                {/* Category-specific 2D top-down architectural detail */}
-                {cat === "bed" && (
-                  <>
-                    {/* Headboard */}
-                    <rect
-                      x={-wPx / 2}
-                      y={-lPx / 2}
-                      width={wPx}
-                      height={Math.max(6, lPx * 0.08)}
-                      fill={stroke}
-                      rx={2}
-                    />
-                    {/* Two pillows */}
-                    <rect
-                      x={-wPx * 0.42}
-                      y={-lPx / 2 + Math.max(8, lPx * 0.11)}
-                      width={wPx * 0.38}
-                      height={lPx * 0.18}
-                      rx={3}
-                      fill="#ffffff"
-                      stroke={stroke}
-                      strokeWidth={1}
-                    />
-                    <rect
-                      x={wPx * 0.04}
-                      y={-lPx / 2 + Math.max(8, lPx * 0.11)}
-                      width={wPx * 0.38}
-                      height={lPx * 0.18}
-                      rx={3}
-                      fill="#ffffff"
-                      stroke={stroke}
-                      strokeWidth={1}
-                    />
-                    {/* Blanket fold line */}
-                    <line
-                      x1={-wPx / 2 + 2}
-                      y1={-lPx * 0.05}
-                      x2={wPx / 2 - 2}
-                      y2={-lPx * 0.05}
-                      stroke={stroke}
-                      strokeWidth={1}
-                      strokeDasharray="4 3"
-                    />
-                  </>
-                )}
-                {cat === "sofa" && (
-                  <>
-                    {/* Backrest */}
-                    <rect
-                      x={-wPx / 2}
-                      y={-lPx / 2}
-                      width={wPx}
-                      height={lPx * 0.24}
-                      rx={3}
-                      fill="#e2e8f0"
-                      stroke={stroke}
-                      strokeWidth={1}
-                    />
-                    {/* Armrests */}
-                    <rect
-                      x={-wPx / 2}
-                      y={-lPx / 2}
-                      width={wPx * 0.12}
-                      height={lPx}
-                      rx={2}
-                      fill="#e2e8f0"
-                      stroke={stroke}
-                      strokeWidth={1}
-                    />
-                    <rect
-                      x={wPx / 2 - wPx * 0.12}
-                      y={-lPx / 2}
-                      width={wPx * 0.12}
-                      height={lPx}
-                      rx={2}
-                      fill="#e2e8f0"
-                      stroke={stroke}
-                      strokeWidth={1}
-                    />
-                  </>
-                )}
-                {cat === "wardrobe" && (
-                  <>
-                    <line
-                      x1={-wPx / 2}
-                      y1={-lPx / 2}
-                      x2={wPx / 2}
-                      y2={lPx / 2}
-                      stroke={stroke}
-                      strokeWidth={1}
-                      opacity={0.45}
-                    />
-                    <line
-                      x1={wPx / 2}
-                      y1={-lPx / 2}
-                      x2={-wPx / 2}
-                      y2={lPx / 2}
-                      stroke={stroke}
-                      strokeWidth={1}
-                      opacity={0.45}
-                    />
-                  </>
-                )}
                 <text
-                  x={0}
-                  y={cat === "bed" ? lPx * 0.22 : 3}
+                  transform={`rotate(${-item.rotationDeg})`}
                   textAnchor="middle"
+                  dominantBaseline="central"
                   fontSize={9}
-                  fontWeight={600}
-                  fill="#475569"
+                  fontFamily={BP_FONT}
+                  fill={color}
+                  stroke={isSel ? BP.selectFill : BP.paper}
+                  strokeWidth={3}
+                  paintOrder="stroke"
                 >
-                  {item.name}
+                  {label}
                 </text>
                 {isSel && (
                   <>
@@ -1037,14 +1237,13 @@ export function FloorPlanCanvas({
                     ].map((h, idx) => (
                       <rect
                         key={idx}
-                        x={h.hx - 5}
-                        y={h.hy - 5}
-                        width={10}
-                        height={10}
-                        rx={2}
-                        fill="#ffffff"
-                        stroke="#7B6DED"
-                        strokeWidth={2}
+                        x={h.hx - 4}
+                        y={h.hy - 4}
+                        width={8}
+                        height={8}
+                        fill={BP.paper}
+                        stroke={BP.select}
+                        strokeWidth={1.5}
                         style={{ cursor: h.cur }}
                         onPointerDown={(ev) => {
                           if (ev.button !== 0) return;
@@ -1066,57 +1265,38 @@ export function FloorPlanCanvas({
 
           {/* Active drawing preview */}
           {activeTool === "draw" && drawStart && cursorMeters && (
-            <g>
+            <g pointerEvents="none">
               <line
                 x1={drawStart.x * scale}
                 y1={drawStart.y * scale}
                 x2={cursorMeters.x * scale}
                 y2={cursorMeters.y * scale}
-                stroke="#6366f1"
-                strokeWidth={6}
+                stroke={BP.select}
+                strokeWidth={wallT}
                 strokeDasharray="6 4"
-                strokeLinecap="round"
+                opacity={0.8}
               />
-              <circle
-                cx={drawStart.x * scale}
-                cy={drawStart.y * scale}
-                r={5}
-                fill="#4f46e5"
-              />
-              <circle
-                cx={cursorMeters.x * scale}
-                cy={cursorMeters.y * scale}
-                r={5}
-                fill="#6366f1"
-              />
-              <g
-                transform={`translate(${((drawStart.x + cursorMeters.x) / 2) * scale}, ${
-                  ((drawStart.y + cursorMeters.y) / 2) * scale - 16
-                })`}
+              {[drawStart, cursorMeters].map((p, i) => (
+                <circle key={i} cx={p.x * scale} cy={p.y * scale} r={4} fill={BP.select} />
+              ))}
+              <text
+                x={((drawStart.x + cursorMeters.x) / 2) * scale}
+                y={((drawStart.y + cursorMeters.y) / 2) * scale - 16}
+                textAnchor="middle"
+                fontSize={12}
+                fontFamily={BP_FONT}
+                fontWeight={700}
+                fill={BP.select}
+                stroke={BP.paper}
+                strokeWidth={4}
+                paintOrder="stroke"
               >
-                <rect
-                  x={-30}
-                  y={-10}
-                  width={60}
-                  height={18}
-                  rx={4}
-                  fill="#4f46e5"
-                />
-                <text
-                  x={0}
-                  y={3}
-                  textAnchor="middle"
-                  fontSize={10}
-                  fontWeight={700}
-                  fill="#ffffff"
-                >
-                  {Math.hypot(
-                    cursorMeters.x - drawStart.x,
-                    cursorMeters.y - drawStart.y,
-                  ).toFixed(2)}{" "}
-                  m
-                </text>
-              </g>
+                {Math.hypot(
+                  cursorMeters.x - drawStart.x,
+                  cursorMeters.y - drawStart.y,
+                ).toFixed(2)}{" "}
+                m
+              </text>
             </g>
           )}
         </g>

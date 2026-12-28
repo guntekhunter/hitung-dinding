@@ -1,7 +1,7 @@
 "use client";
-import React, { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { OrbitControls, Grid, useGLTF } from "@react-three/drei";
+import { OrbitControls, Grid } from "@react-three/drei";
 import * as THREE from "three";
 import {
   FloorPlanWall,
@@ -9,6 +9,7 @@ import {
   FloorPlanFurniture,
   wallLengthMeters,
 } from "./FloorPlanEditor";
+import FurnitureLayer, { FurniturePatch } from "./FornitureLayer";
 import { Wall, Product, SCALE, useCanvasStore } from "../store/useCanvasStore";
 
 interface Room3DViewerProps {
@@ -17,6 +18,8 @@ interface Room3DViewerProps {
   designWalls?: Wall[];
   furniture?: FloorPlanFurniture[];
   onMoveFurniture?: (id: string, x: number, y: number) => void;
+  /** saves position, height, rotation and wall in one call */
+  onUpdateFurniture?: (id: string, patch: FurniturePatch) => void;
 }
 
 type ProfilePoint = { x: number; h: number };
@@ -1075,81 +1078,13 @@ function CameraCulledSlab({
   );
 }
 
-function GLTFModel({ item }: { item: FloorPlanFurniture }) {
-  const { scene } = useGLTF(item.modelUrl);
-  const { cloned, scaleVec, offsetVec } = useMemo(() => {
-    const c = scene.clone(true);
-    const box = new THREE.Box3().setFromObject(c);
-    const size = new THREE.Vector3();
-    const center = new THREE.Vector3();
-    box.getSize(size);
-    box.getCenter(center);
-
-    const sx = size.x > 0.001 ? item.widthMeters / size.x : 1;
-    const sy = size.y > 0.001 ? item.heightMeters / size.y : 1;
-    const sz = size.z > 0.001 ? item.lengthMeters / size.z : 1;
-
-    return {
-      cloned: c,
-      scaleVec: [sx, sy, sz] as [number, number, number],
-      offsetVec: [-center.x * sx, -box.min.y * sy, -center.z * sz] as [number, number, number],
-    };
-  }, [scene, item.widthMeters, item.heightMeters, item.lengthMeters]);
-
-  return (
-    <group
-      position={[item.x, 0, item.y]}
-      rotation={[0, (-item.rotationDeg * Math.PI) / 180 + Math.PI / 2, 0]}
-    >
-      <primitive object={cloned} scale={scaleVec} position={offsetVec} />
-    </group>
-  );
-}
-
-function FurnitureMesh3D({
-  item,
-  onStartDrag,
-}: {
-  item: FloorPlanFurniture;
-  onStartDrag?: (id: string) => void;
-}) {
-  const fallback = (
-    <mesh
-      position={[item.x, item.heightMeters / 2, item.y]}
-      rotation={[0, (-item.rotationDeg * Math.PI) / 180, 0]}
-      castShadow
-      receiveShadow
-    >
-      <boxGeometry args={[item.widthMeters, item.heightMeters, item.lengthMeters]} />
-      <meshStandardMaterial color="#cbd5e1" roughness={0.8} />
-    </mesh>
-  );
-
-  return (
-    <group
-      onPointerDown={(e) => {
-        if (e.button !== 0) return;
-        e.stopPropagation();
-        onStartDrag?.(item.id);
-      }}
-    >
-      {!item.modelUrl ? (
-        fallback
-      ) : (
-        <Suspense fallback={fallback}>
-          <GLTFModel item={item} />
-        </Suspense>
-      )}
-    </group>
-  );
-}
-
 export default function Room3DViewer({
   walls,
   openings,
   designWalls = [],
   furniture = [],
   onMoveFurniture,
+  onUpdateFurniture,
 }: Room3DViewerProps) {
   const products = useCanvasStore((s) => s.products);
   const [wallColor, setWallColor] = useState("#f1f5f9");
@@ -1157,7 +1092,6 @@ export default function Room3DViewer({
   const [ceilingColor, setCeilingColor] = useState("#ffffff");
   const [showCeiling, setShowCeiling] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
-  const [draggingFurnitureId, setDraggingFurnitureId] = useState<string | null>(null);
   const [cutaway, setCutaway] = useState(true);
 
   const bounds = useMemo(() => {
@@ -1317,9 +1251,10 @@ export default function Room3DViewer({
       </div>
 
       {/* Bottom-left hint */}
-      <div className="absolute bottom-3 left-3 z-10 bg-black/60 text-white text-[11px] px-3 py-1.5 rounded-lg backdrop-blur">
-        Klik kiri + geser: Putar · Scroll: Zoom · Klik kanan + geser: Geser
-      </div>
+      {/* <div className="absolute bottom-3 left-3 z-10 bg-black/60 text-white text-[11px] px-3 py-1.5 rounded-lg backdrop-blur">
+        Klik kiri + geser: Putar · Scroll: Zoom · Klik kanan + geser: Geser ·
+        Furnitur: klik/seret, panah: pindah, PageUp/Down: naik/turun, Q/E: putar
+      </div> */}
 
       <Canvas
         shadows
@@ -1393,42 +1328,19 @@ export default function Room3DViewer({
           />
         ))}
 
-        {/* Placed Furniture */}
-        {furniture.map((item) => (
-          <FurnitureMesh3D
-            key={item.id}
-            item={item}
-            onStartDrag={setDraggingFurnitureId}
-          />
-        ))}
-
-        {/* Invisible drag plane when moving furniture in 3D */}
-        {draggingFurnitureId && (
-          <mesh
-            rotation={[-Math.PI / 2, 0, 0]}
-            position={[bounds.cx, 0.01, bounds.cz]}
-            onPointerMove={(e) => {
-              e.stopPropagation();
-              onMoveFurniture?.(
-                draggingFurnitureId,
-                Number(e.point.x.toFixed(2)),
-                Number(e.point.z.toFixed(2))
-              );
-            }}
-            onPointerUp={(e) => {
-              e.stopPropagation();
-              setDraggingFurnitureId(null);
-            }}
-          >
-            <planeGeometry args={[100, 100]} />
-            <meshBasicMaterial transparent opacity={0} />
-          </mesh>
-        )}
-
-        <OrbitControls
-          enabled={!draggingFurnitureId}
-          target={[bounds.cx, 1.2, bounds.cz]}
+        {/* Furniture: drag, nudge, rotate, snaps to floor / walls */}
+        <FurnitureLayer
+          furniture={furniture}
+          walls={walls}
+          wallProfiles={wallProfiles}
+          inwardSign={(w) =>
+            insideSign(w, walls, { x: bounds.cx, z: bounds.cz })
+          }
+          onUpdate={onUpdateFurniture}
+          onMove={onMoveFurniture}
         />
+
+        <OrbitControls makeDefault target={[bounds.cx, 1.2, bounds.cz]} />
       </Canvas>
     </div>
   );
