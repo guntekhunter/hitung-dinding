@@ -15,6 +15,31 @@ import {
   ZoomOut,
 } from "lucide-react";
 
+export type FurnitureCatalogItem = {
+  id: string;
+  name: string;
+  category: string;
+  width_meters: number;
+  length_meters: number;
+  height_meters: number;
+  thumbnail_url: string;
+  model_url: string;
+};
+
+export type FloorPlanFurniture = {
+  id: string;
+  furnitureId: string;
+  name: string;
+  category: string;
+  x: number;
+  y: number;
+  widthMeters: number;
+  lengthMeters: number;
+  heightMeters: number;
+  rotationDeg: number;
+  modelUrl: string;
+};
+
 export type FloorPlanTool = "draw" | "select" | "door" | "window" | "opening";
 
 export type FloorPlanOpening = {
@@ -91,6 +116,12 @@ interface FloorPlanCanvasProps {
   onMoveWall: (id: string, dx: number, dy: number) => void;
   onUndo?: () => void;
   onRedo?: () => void;
+  furniture?: FloorPlanFurniture[];
+  selectedFurnitureId?: string | null;
+  onSelectFurniture?: (id: string | null) => void;
+  onDropFurniture?: (item: FurnitureCatalogItem, x: number, y: number) => void;
+  onMoveFurniture?: (id: string, x: number, y: number) => void;
+  onUpdateFurniture?: (id: string, patch: Partial<FloorPlanFurniture>) => void;
 }
 
 export function FloorPlanCanvas({
@@ -108,6 +139,12 @@ export function FloorPlanCanvas({
   onMoveWall,
   onUndo,
   onRedo,
+  furniture = [],
+  selectedFurnitureId = null,
+  onSelectFurniture,
+  onDropFurniture,
+  onMoveFurniture,
+  onUpdateFurniture,
 }: FloorPlanCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [zoom, setZoom] = useState(1);
@@ -135,6 +172,17 @@ export function FloorPlanCanvas({
     id: string;
     lastX: number;
     lastY: number;
+  } | null>(null);
+  const [dragFurniture, setDragFurniture] = useState<{
+    id: string;
+    offsetX: number;
+    offsetY: number;
+  } | null>(null);
+  const [resizeFurniture, setResizeFurniture] = useState<{
+    id: string;
+    cx: number;
+    cy: number;
+    rotationDeg: number;
   } | null>(null);
 
   useEffect(() => {
@@ -211,6 +259,20 @@ export function FloorPlanCanvas({
     }
 
     if (e.button !== 0) return;
+
+    if (resizeFurniture) {
+      const pt = clientToMeters(e.clientX, e.clientY, false);
+      const dx = pt.x - resizeFurniture.cx;
+      const dy = pt.y - resizeFurniture.cy;
+      const rad = (-resizeFurniture.rotationDeg * Math.PI) / 180;
+      const localX = dx * Math.cos(rad) - dy * Math.sin(rad);
+      const localY = dx * Math.sin(rad) + dy * Math.cos(rad);
+      onUpdateFurniture?.(resizeFurniture.id, {
+        widthMeters: Math.max(0.2, Number((Math.abs(localX) * 2).toFixed(2))),
+        lengthMeters: Math.max(0.2, Number((Math.abs(localY) * 2).toFixed(2))),
+      });
+      return;
+    }
 
     const pt = clientToMeters(e.clientX, e.clientY, activeTool === "draw");
 
@@ -380,6 +442,30 @@ export function FloorPlanCanvas({
       return;
     }
 
+    if (dragFurniture) {
+      const pt = clientToMeters(e.clientX, e.clientY, true);
+      onMoveFurniture?.(
+        dragFurniture.id,
+        Number((pt.x - dragFurniture.offsetX).toFixed(2)),
+        Number((pt.y - dragFurniture.offsetY).toFixed(2))
+      );
+      return;
+    }
+
+    if (resizeFurniture) {
+      const pt = clientToMeters(e.clientX, e.clientY, false);
+      const dx = pt.x - resizeFurniture.cx;
+      const dy = pt.y - resizeFurniture.cy;
+      const rad = (-resizeFurniture.rotationDeg * Math.PI) / 180;
+      const localX = dx * Math.cos(rad) - dy * Math.sin(rad);
+      const localY = dx * Math.sin(rad) + dy * Math.cos(rad);
+      onUpdateFurniture?.(resizeFurniture.id, {
+        widthMeters: Math.max(0.2, Number((Math.abs(localX) * 2).toFixed(2))),
+        lengthMeters: Math.max(0.2, Number((Math.abs(localY) * 2).toFixed(2))),
+      });
+      return;
+    }
+
     const pt = clientToMeters(e.clientX, e.clientY, activeTool === "draw");
     setCursorMeters(pt);
   };
@@ -389,6 +475,8 @@ export function FloorPlanCanvas({
     if (dragOpening) setDragOpening(null);
     if (dragJoint) setDragJoint(null);
     if (dragWall) setDragWall(null);
+    if (dragFurniture) setDragFurniture(null);
+    if (resizeFurniture) setResizeFurniture(null);
   };
 
   const handleContextMenu = (e: React.MouseEvent) => {
@@ -411,7 +499,27 @@ export function FloorPlanCanvas({
   const scale = PX_PER_METER * zoom;
 
   return (
-    <div className="relative w-full h-full bg-[#fdfbf7] select-none overflow-hidden">
+    <div
+      className="relative w-full h-full bg-[#fdfbf7] select-none overflow-hidden"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes("application/furniture-item")) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+        }
+      }}
+      onDrop={(e) => {
+        const raw = e.dataTransfer.getData("application/furniture-item");
+        if (!raw) return;
+        e.preventDefault();
+        try {
+          const item = JSON.parse(raw) as FurnitureCatalogItem;
+          const pt = clientToMeters(e.clientX, e.clientY, true);
+          onDropFurniture?.(item, pt.x, pt.y);
+        } catch {
+          // ignore invalid drop payload
+        }
+      }}
+    >
       {/* Top-left floating hint */}
       <div className="absolute top-3 left-3 z-10 bg-white/90 backdrop-blur border border-slate-200 rounded-lg px-3 py-2 shadow-sm text-xs text-slate-600 flex items-center gap-3">
         <span className="font-semibold text-indigo-700">
@@ -766,6 +874,196 @@ export function FloorPlanCanvas({
             );
           })}
 
+          {/* Placed Furniture (2D Top View) */}
+          {furniture.map((item) => {
+            const wPx = item.widthMeters * scale;
+            const lPx = item.lengthMeters * scale;
+            const isSel = item.id === selectedFurnitureId;
+            const cat = (item.category || "").toLowerCase();
+            const stroke = isSel ? "#7B6DED" : "#334155";
+
+            return (
+              <g
+                key={item.id}
+                transform={`translate(${item.x * scale}, ${item.y * scale}) rotate(${item.rotationDeg})`}
+                className={activeTool === "select" ? "cursor-move" : "cursor-pointer"}
+                onPointerDown={(ev) => {
+                  if (ev.button !== 0) return;
+                  ev.stopPropagation();
+                  onSelectFurniture?.(item.id);
+                  onSelectWall(null);
+                  onSelectOpening(null);
+                  if (activeTool === "select") {
+                    const pt = clientToMeters(ev.clientX, ev.clientY, true);
+                    setDragFurniture({
+                      id: item.id,
+                      offsetX: pt.x - item.x,
+                      offsetY: pt.y - item.y,
+                    });
+                  }
+                }}
+              >
+                {/* Outer bounding box */}
+                <rect
+                  x={-wPx / 2}
+                  y={-lPx / 2}
+                  width={wPx}
+                  height={lPx}
+                  rx={4}
+                  fill={isSel ? "#ede9fe" : "#f8fafc"}
+                  stroke={stroke}
+                  strokeWidth={isSel ? 2.5 : 1.5}
+                />
+                {/* Category-specific 2D top-down architectural detail */}
+                {cat === "bed" && (
+                  <>
+                    {/* Headboard */}
+                    <rect
+                      x={-wPx / 2}
+                      y={-lPx / 2}
+                      width={wPx}
+                      height={Math.max(6, lPx * 0.08)}
+                      fill={stroke}
+                      rx={2}
+                    />
+                    {/* Two pillows */}
+                    <rect
+                      x={-wPx * 0.42}
+                      y={-lPx / 2 + Math.max(8, lPx * 0.11)}
+                      width={wPx * 0.38}
+                      height={lPx * 0.18}
+                      rx={3}
+                      fill="#ffffff"
+                      stroke={stroke}
+                      strokeWidth={1}
+                    />
+                    <rect
+                      x={wPx * 0.04}
+                      y={-lPx / 2 + Math.max(8, lPx * 0.11)}
+                      width={wPx * 0.38}
+                      height={lPx * 0.18}
+                      rx={3}
+                      fill="#ffffff"
+                      stroke={stroke}
+                      strokeWidth={1}
+                    />
+                    {/* Blanket fold line */}
+                    <line
+                      x1={-wPx / 2 + 2}
+                      y1={-lPx * 0.05}
+                      x2={wPx / 2 - 2}
+                      y2={-lPx * 0.05}
+                      stroke={stroke}
+                      strokeWidth={1}
+                      strokeDasharray="4 3"
+                    />
+                  </>
+                )}
+                {cat === "sofa" && (
+                  <>
+                    {/* Backrest */}
+                    <rect
+                      x={-wPx / 2}
+                      y={-lPx / 2}
+                      width={wPx}
+                      height={lPx * 0.24}
+                      rx={3}
+                      fill="#e2e8f0"
+                      stroke={stroke}
+                      strokeWidth={1}
+                    />
+                    {/* Armrests */}
+                    <rect
+                      x={-wPx / 2}
+                      y={-lPx / 2}
+                      width={wPx * 0.12}
+                      height={lPx}
+                      rx={2}
+                      fill="#e2e8f0"
+                      stroke={stroke}
+                      strokeWidth={1}
+                    />
+                    <rect
+                      x={wPx / 2 - wPx * 0.12}
+                      y={-lPx / 2}
+                      width={wPx * 0.12}
+                      height={lPx}
+                      rx={2}
+                      fill="#e2e8f0"
+                      stroke={stroke}
+                      strokeWidth={1}
+                    />
+                  </>
+                )}
+                {cat === "wardrobe" && (
+                  <>
+                    <line
+                      x1={-wPx / 2}
+                      y1={-lPx / 2}
+                      x2={wPx / 2}
+                      y2={lPx / 2}
+                      stroke={stroke}
+                      strokeWidth={1}
+                      opacity={0.45}
+                    />
+                    <line
+                      x1={wPx / 2}
+                      y1={-lPx / 2}
+                      x2={-wPx / 2}
+                      y2={lPx / 2}
+                      stroke={stroke}
+                      strokeWidth={1}
+                      opacity={0.45}
+                    />
+                  </>
+                )}
+                <text
+                  x={0}
+                  y={cat === "bed" ? lPx * 0.22 : 3}
+                  textAnchor="middle"
+                  fontSize={9}
+                  fontWeight={600}
+                  fill="#475569"
+                >
+                  {item.name}
+                </text>
+                {isSel && (
+                  <>
+                    {[
+                      { hx: -wPx / 2, hy: -lPx / 2, cur: "nwse-resize" },
+                      { hx: wPx / 2, hy: -lPx / 2, cur: "nesw-resize" },
+                      { hx: wPx / 2, hy: lPx / 2, cur: "nwse-resize" },
+                      { hx: -wPx / 2, hy: lPx / 2, cur: "nesw-resize" },
+                    ].map((h, idx) => (
+                      <rect
+                        key={idx}
+                        x={h.hx - 5}
+                        y={h.hy - 5}
+                        width={10}
+                        height={10}
+                        rx={2}
+                        fill="#ffffff"
+                        stroke="#7B6DED"
+                        strokeWidth={2}
+                        style={{ cursor: h.cur }}
+                        onPointerDown={(ev) => {
+                          if (ev.button !== 0) return;
+                          ev.stopPropagation();
+                          setResizeFurniture({
+                            id: item.id,
+                            cx: item.x,
+                            cy: item.y,
+                            rotationDeg: item.rotationDeg,
+                          });
+                        }}
+                      />
+                    ))}
+                  </>
+                )}
+              </g>
+            );
+          })}
+
           {/* Active drawing preview */}
           {activeTool === "draw" && drawStart && cursorMeters && (
             <g>
@@ -846,6 +1144,11 @@ interface FloorPlanToolbarProps {
   onAddPresetRoom: (width: number, length: number) => void;
   onClearAll: () => void;
   onGenerateWalls: (mode: "replace" | "append") => void;
+  furniture?: FloorPlanFurniture[];
+  selectedFurnitureId?: string | null;
+  onUpdateFurniture?: (id: string, patch: Partial<FloorPlanFurniture>) => void;
+  onDeleteFurniture?: (id: string) => void;
+  onAddFurniture?: (item: FurnitureCatalogItem) => void;
 }
 
 export function FloorPlanToolbar({
@@ -864,16 +1167,42 @@ export function FloorPlanToolbar({
   onAddPresetRoom,
   onClearAll,
   onGenerateWalls,
+  furniture = [],
+  selectedFurnitureId = null,
+  onUpdateFurniture,
+  onDeleteFurniture,
+  onAddFurniture,
 }: FloorPlanToolbarProps) {
   const [roomW, setRoomW] = useState(4);
   const [roomL, setRoomL] = useState(5);
   const [generateMode, setGenerateMode] = useState<"replace" | "append">(
     "replace",
   );
+  const [catalog, setCatalog] = useState<FurnitureCatalogItem[]>([]);
+  const [loadingCatalog, setLoadingCatalog] = useState(false);
+
+  useEffect(() => {
+    let mounted = true;
+    setLoadingCatalog(true);
+    fetch("/api/furniture")
+      .then((r) => r.json())
+      .then((res) => {
+        if (mounted && Array.isArray(res?.data)) {
+          setCatalog(res.data);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (mounted) setLoadingCatalog(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const selectedWall = walls.find((w) => w.id === selectedWallId) || null;
-  const selectedOpening =
-    openings.find((o) => o.id === selectedOpeningId) || null;
+  const selectedOpening = openings.find((o) => o.id === selectedOpeningId) || null;
+  const selectedFurniture = furniture.find((f) => f.id === selectedFurnitureId) || null;
 
   const tools: { id: FloorPlanTool; label: string; icon: React.ReactNode }[] = [
     {
@@ -1127,6 +1456,134 @@ export function FloorPlanToolbar({
           </div>
         </div>
       )}
+
+      {/* Selected Furniture Inspector */}
+      {selectedFurniture && (
+        <div className="bg-violet-50/70 border border-violet-200 rounded-xl p-3 space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-bold text-violet-900">
+              {selectedFurniture.name}
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateFurniture?.(selectedFurniture.id, {
+                    rotationDeg: (selectedFurniture.rotationDeg + 90) % 360,
+                  })
+                }
+                className="text-[11px] font-semibold text-[#7B6DED] hover:bg-violet-100 px-2 py-0.5 rounded"
+                title="Putar 90°"
+              >
+                Putar 90°
+              </button>
+              <button
+                type="button"
+                onClick={() => onDeleteFurniture?.(selectedFurniture.id)}
+                className="text-rose-600 hover:text-rose-700 p-1 rounded hover:bg-rose-50"
+                title="Hapus Furniture"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-2">
+            <div>
+              <label className="text-[10px] text-slate-600">Lebar (m)</label>
+              <input
+                type="number"
+                step="0.1"
+                min="0.2"
+                value={selectedFurniture.widthMeters}
+                onChange={(e) =>
+                  onUpdateFurniture?.(selectedFurniture.id, {
+                    widthMeters: Math.max(0.2, Number(e.target.value) || 1),
+                  })
+                }
+                className="w-full px-2 py-1 text-xs border border-slate-300 rounded bg-white"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] text-slate-600">Panjang (m)</label>
+              <input
+                type="number"
+                step="0.1"
+                min="0.2"
+                value={selectedFurniture.lengthMeters}
+                onChange={(e) =>
+                  onUpdateFurniture?.(selectedFurniture.id, {
+                    lengthMeters: Math.max(0.2, Number(e.target.value) || 1),
+                  })
+                }
+                className="w-full px-2 py-1 text-xs border border-slate-300 rounded bg-white"
+              />
+            </div>
+            <div>
+              <label className="text-[10px] text-slate-600">Tinggi (m)</label>
+              <input
+                type="number"
+                step="0.1"
+                min="0.2"
+                value={selectedFurniture.heightMeters}
+                onChange={(e) =>
+                  onUpdateFurniture?.(selectedFurniture.id, {
+                    heightMeters: Math.max(0.2, Number(e.target.value) || 0.5),
+                  })
+                }
+                className="w-full px-2 py-1 text-xs border border-slate-300 rounded bg-white"
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Furniture Catalog (Drag & Drop to 2D Canvas) */}
+      <div className="bg-slate-50/80 border border-slate-200 rounded-xl p-3 space-y-2">
+        <div className="flex items-center justify-between">
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+            Katalog Furniture
+          </span>
+          <span className="text-[10px] text-slate-400">Tarik ke kanvas</span>
+        </div>
+        {loadingCatalog ? (
+          <p className="text-xs text-slate-400 py-2">Memuat furniture...</p>
+        ) : catalog.length === 0 ? (
+          <p className="text-xs text-slate-400 italic py-2">
+            Belum ada furniture di database.
+          </p>
+        ) : (
+          <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+            {catalog.map((item) => (
+              <div
+                key={item.id}
+                draggable
+                onDragStart={(e) => {
+                  e.dataTransfer.setData(
+                    "application/furniture-item",
+                    JSON.stringify(item)
+                  );
+                  e.dataTransfer.effectAllowed = "copy";
+                }}
+                onClick={() => onAddFurniture?.(item)}
+                className="flex flex-col items-center p-2 rounded-xl bg-white border border-slate-200 hover:border-[#7B6DED] hover:shadow-sm cursor-grab active:cursor-grabbing transition-all text-center"
+                title="Tarik ke kanvas 2D atau klik untuk menambahkan"
+              >
+                <img
+                  src={item.thumbnail_url}
+                  alt={item.name}
+                  className="w-12 h-12 object-cover rounded-lg mb-1.5 bg-slate-100"
+                />
+                <span className="text-[11px] font-bold text-slate-700 truncate w-full">
+                  {item.name}
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  {item.width_meters}×{item.length_meters}m
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
 
       {/* Wall Segments Summary */}
       <div>

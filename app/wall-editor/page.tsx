@@ -9,6 +9,8 @@ import {
   FloorPlanWall,
   FloorPlanOpening,
   FloorPlanTool,
+  FloorPlanFurniture,
+  FurnitureCatalogItem,
   wallLengthMeters,
 } from "../components/FloorPlanEditor";
 import { useCanvasStore, SCALE } from "../store/useCanvasStore";
@@ -50,6 +52,55 @@ export default function WallEditorPage() {
   const [fpSelectedWallId, setFpSelectedWallId] = useState<string | null>(null);
   const [fpSelectedOpeningId, setFpSelectedOpeningId] = useState<string | null>(null);
   const [fpDefaultHeight, setFpDefaultHeight] = useState<number>(3);
+  const [fpFurniture, setFpFurniture] = useState<FloorPlanFurniture[]>([]);
+  const [fpSelectedFurnitureId, setFpSelectedFurnitureId] = useState<string | null>(null);
+
+  const handleAddFpFurniture = (item: FurnitureCatalogItem, x?: number, y?: number) => {
+    const id = `fp-furn-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    let px = x;
+    let py = y;
+    if (px === undefined || py === undefined) {
+      if (fpWalls.length > 0) {
+        const xs = fpWalls.flatMap((w) => [w.x1, w.x2]);
+        const ys = fpWalls.flatMap((w) => [w.y1, w.y2]);
+        px = (Math.min(...xs) + Math.max(...xs)) / 2;
+        py = (Math.min(...ys) + Math.max(...ys)) / 2;
+      } else {
+        px = 2.5;
+        py = 2.5;
+      }
+    }
+    setFpFurniture((prev) => [
+      ...prev,
+      {
+        id,
+        furnitureId: item.id,
+        name: item.name,
+        category: item.category,
+        x: Number(px.toFixed(2)),
+        y: Number(py.toFixed(2)),
+        widthMeters: Number(item.width_meters) || 1.6,
+        lengthMeters: Number(item.length_meters) || 2.0,
+        heightMeters: Number(item.height_meters) || 0.8,
+        rotationDeg: 0,
+        modelUrl: item.model_url,
+      },
+    ]);
+    setFpSelectedFurnitureId(id);
+  };
+
+  const handleMoveFpFurniture = (id: string, x: number, y: number) => {
+    setFpFurniture((prev) => prev.map((f) => (f.id === id ? { ...f, x, y } : f)));
+  };
+
+  const handleUpdateFpFurniture = (id: string, patch: Partial<FloorPlanFurniture>) => {
+    setFpFurniture((prev) => prev.map((f) => (f.id === id ? { ...f, ...patch } : f)));
+  };
+
+  const handleDeleteFpFurniture = (id: string) => {
+    setFpFurniture((prev) => prev.filter((f) => f.id !== id));
+    if (fpSelectedFurnitureId === id) setFpSelectedFurnitureId(null);
+  };
 
   const pushFpHistory = () => {
     setFpHistory((prev) => [...prev.slice(-29), { walls: fpWalls, openings: fpOpenings }]);
@@ -458,9 +509,21 @@ export default function WallEditorPage() {
             onMoveWall={handleMoveFpWall}
             onUndo={handleFpUndo}
             onRedo={handleFpRedo}
+            furniture={fpFurniture}
+            selectedFurnitureId={fpSelectedFurnitureId}
+            onSelectFurniture={setFpSelectedFurnitureId}
+            onDropFurniture={handleAddFpFurniture}
+            onMoveFurniture={handleMoveFpFurniture}
+            onUpdateFurniture={handleUpdateFpFurniture}
           />
         ) : activeTab === "3d" ? (
-          <Room3DViewer walls={fpWalls} openings={fpOpenings} designWalls={walls} />
+          <Room3DViewer
+            walls={fpWalls}
+            openings={fpOpenings}
+            designWalls={walls}
+            furniture={fpFurniture}
+            onMoveFurniture={handleMoveFpFurniture}
+          />
         ) : (
           <WallEditor
             ref={wallEditorRef}
@@ -515,6 +578,11 @@ export default function WallEditorPage() {
               onAddPresetRoom={handleAddPresetRoom}
               onClearAll={handleClearFloorPlan}
               onGenerateWalls={handleGenerateWalls}
+              furniture={fpFurniture}
+              selectedFurnitureId={fpSelectedFurnitureId}
+              onUpdateFurniture={handleUpdateFpFurniture}
+              onDeleteFurniture={handleDeleteFpFurniture}
+              onAddFurniture={handleAddFpFurniture}
             />
           </div>
           <div
