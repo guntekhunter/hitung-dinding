@@ -11,7 +11,10 @@
   },
   "dependencies": {
     "@next/third-parties": "^16.2.10",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
     "@supabase/supabase-js": "^2.99.0",
+    "@types/three": "^0.188.0",
     "html-to-image": "^1.11.13",
     "html2canvas": "^1.4.1",
     "jspdf": "^4.2.0",
@@ -22,6 +25,7 @@
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-konva": "^19.2.1",
+    "three": "^0.188.0",
     "zustand": "^5.0.10"
   },
   "devDependencies": {
