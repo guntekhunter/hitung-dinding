@@ -35,7 +35,7 @@ const Room3DViewer = dynamic(() => import("../components/Room3DViewer"), {
 
 export default function WallEditorPage() {
   const wallEditorRef = useRef<any>(null);
-  const [activeTab, setActiveTab] = useState<"floorplan" | "3d" | "editor" | "coloring">("editor");
+  const [activeTab, setActiveTab] = useState<"floorplan" | "3d" | "editor" | "coloring">("floorplan");
   const [isToolbarOpen, setIsToolbarOpen] = useState(true);
 
   const { walls, activeWallId, setActiveWall, generateWallsFromFloorPlan } = useCanvasStore();
