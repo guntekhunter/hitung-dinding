@@ -6,7 +6,7 @@ const DUITKU_BASE_URL =
   process.env.DUITKU_BASE_URL ??
   "https://passport.duitku.com/webapi/api/merchant";
 // const PAYMENT_METHOD = "VA"; // virtual acount
-const PAYMENT_METHOD = "QA"; // QRIS
+const PAYMENT_METHOD = "SQ"; // QRIS
 
 // Valid plans
 const VALID_PLANS: Record<number, { price: number; label: string }> = {
