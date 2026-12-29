@@ -3,18 +3,34 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "../store/useAuthStore";
-import { getDashboardData, sendResetPasswordEmail } from "./actions";
+import { getDashboardData, sendResetPasswordEmail, updateSubscriptionExpiry } from "./actions";
 import { Users, DollarSign, Activity, KeyRound, Loader2, Check } from "lucide-react";
 
 
 type Customer = {
     user_id: string;
+    plan: string;
+    status: string;
     expired_at: string;
     created_at: string;
     name: string;
     wa_number: string;
     email: string;
 };
+
+function formatPlanLabel(plan: string): string {
+    const normalized = (plan || "").trim().toLowerCase();
+    if (normalized === "1month" || normalized === "1 bulan") return "1 Bulan";
+    if (normalized === "3month" || normalized === "3 bulan") return "3 Bulan";
+    return plan || "PRO";
+}
+
+function toDateInputValue(isoString: string): string {
+    if (!isoString) return "";
+    const d = new Date(isoString);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toISOString().slice(0, 10);
+}
 
 export default function DashboardPage() {
     const { user } = useAuthStore();
@@ -24,7 +40,46 @@ export default function DashboardPage() {
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState("");
     const [sendingEmailId, setSendingEmailId] = useState<string | null>(null);
+    const [savingExpiryId, setSavingExpiryId] = useState<string | null>(null);
+    const [expiryDrafts, setExpiryDrafts] = useState<{ [key: string]: string }>({});
     const [statusFeedback, setStatusFeedback] = useState<{ [key: string]: { type: "success" | "error"; message: string } }>({});
+
+    const handleSaveExpiry = async (customer: Customer) => {
+        if (!user) return;
+        const draft = expiryDrafts[customer.user_id] ?? toDateInputValue(customer.expired_at);
+        if (!draft) return;
+
+        setSavingExpiryId(customer.user_id);
+        try {
+            const res = await updateSubscriptionExpiry(user.id, customer.user_id, draft);
+            setCustomers((prev) =>
+                prev.map((c) =>
+                    c.user_id === customer.user_id ? { ...c, expired_at: res.expired_at } : c
+                )
+            );
+            setStatusFeedback((prev) => ({
+                ...prev,
+                [customer.user_id]: { type: "success", message: "Expiry updated!" },
+            }));
+            setTimeout(() => {
+                setStatusFeedback((prev) => {
+                    const updated = { ...prev };
+                    delete updated[customer.user_id];
+                    return updated;
+                });
+            }, 3000);
+        } catch (err: any) {
+            setStatusFeedback((prev) => ({
+                ...prev,
+                [customer.user_id]: {
+                    type: "error",
+                    message: err.message || "Failed to update expiry",
+                },
+            }));
+        } finally {
+            setSavingExpiryId(null);
+        }
+    };
 
     const handleSendResetPassword = async (customer: Customer) => {
         if (!user || !customer.email || customer.email === "-") {
@@ -241,6 +296,7 @@ export default function DashboardPage() {
                                         <th className="px-6 py-4 text-sm font-medium text-slate-500">Name</th>
                                         <th className="px-6 py-4 text-sm font-medium text-slate-500">Email</th>
                                         <th className="px-6 py-4 text-sm font-medium text-slate-500">WhatsApp</th>
+                                        <th className="px-6 py-4 text-sm font-medium text-slate-500">Plan</th>
                                         <th className="px-6 py-4 text-sm font-medium text-slate-500">Created At</th>
                                         <th className="px-6 py-4 text-sm font-medium text-slate-500">Expired At</th>
                                         <th className="px-6 py-4 text-sm font-medium text-slate-500 text-right">Actions</th>
@@ -258,11 +314,40 @@ export default function DashboardPage() {
                                                     <td className="px-6 py-4 text-sm font-medium text-slate-900">{customer.name}</td>
                                                     <td className="px-6 py-4 text-sm text-slate-500">{customer.email}</td>
                                                     <td className="px-6 py-4 text-sm text-slate-500">{customer.wa_number}</td>
+                                                    <td className="px-6 py-4 text-sm">
+                                                        <span className="inline-flex items-center rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold text-indigo-700 border border-indigo-200">
+                                                            {formatPlanLabel(customer.plan)}
+                                                        </span>
+                                                    </td>
                                                     <td className="px-6 py-4 text-sm text-slate-500">
                                                         {customer.created_at ? new Date(customer.created_at).toLocaleDateString("id-ID") : "-"}
                                                     </td>
                                                     <td className="px-6 py-4 text-sm text-slate-500">
-                                                        {customer.expired_at ? new Date(customer.expired_at).toLocaleDateString("id-ID") : "-"}
+                                                        <div className="flex items-center gap-2">
+                                                            <input
+                                                                type="date"
+                                                                value={expiryDrafts[customer.user_id] ?? toDateInputValue(customer.expired_at)}
+                                                                onChange={(e) =>
+                                                                    setExpiryDrafts((prev) => ({
+                                                                        ...prev,
+                                                                        [customer.user_id]: e.target.value,
+                                                                    }))
+                                                                }
+                                                                className="rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-700 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                                                            />
+                                                            <button
+                                                                type="button"
+                                                                disabled={savingExpiryId === customer.user_id}
+                                                                onClick={() => handleSaveExpiry(customer)}
+                                                                className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                                                            >
+                                                                {savingExpiryId === customer.user_id ? (
+                                                                    <Loader2 className="h-3 w-3 animate-spin" />
+                                                                ) : (
+                                                                    "Save"
+                                                                )}
+                                                            </button>
+                                                        </div>
                                                     </td>
                                                     <td className="px-6 py-4 text-sm text-right">
                                                         <div className="flex items-center justify-end gap-2">
@@ -299,7 +384,7 @@ export default function DashboardPage() {
                                         })
                                     ) : (
                                         <tr>
-                                            <td colSpan={6} className="px-6 py-8 text-center text-slate-500 text-sm">
+                                            <td colSpan={7} className="px-6 py-8 text-center text-slate-500 text-sm">
                                                 No paying customers found.
                                             </td>
                                         </tr>
