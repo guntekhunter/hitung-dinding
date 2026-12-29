@@ -5,8 +5,8 @@ import { supabaseAdmin } from "@/lib/supabase-admin";
 const DUITKU_BASE_URL =
   process.env.DUITKU_BASE_URL ??
   "https://passport.duitku.com/webapi/api/merchant";
-const PAYMENT_METHOD = "VA"; // virtual acount
-// const PAYMENT_METHOD = "SQ"; // Nusapay QRIS
+// const PAYMENT_METHOD = "VA"; // virtual acount
+const PAYMENT_METHOD = "QA"; // QRIS
 
 // Valid plans
 const VALID_PLANS: Record<number, { price: number; label: string }> = {
@@ -20,13 +20,81 @@ export async function POST(req: Request) {
 
     // ── Authenticated renewal/upgrade flow (no user form needed) ─────────────
     if (body.userId) {
-      const { userId, planMonths, returnPath } = body;
+      const { userId, planMonths, returnPath, couponCode } = body;
       const safeReturnPath =
         typeof returnPath === "string" && returnPath.startsWith("/")
           ? returnPath
           : "/kelola-langganan";
       const months: number = VALID_PLANS[planMonths] ? Number(planMonths) : 3;
       const plan = VALID_PLANS[months];
+
+      // Server-side coupon validation (never trust client-sent discount/price)
+      let appliedCouponId: string | null = null;
+      let discountAmount = 0;
+      const normalizedCode =
+        typeof couponCode === "string" ? couponCode.trim().toUpperCase() : "";
+
+      if (normalizedCode) {
+        const { data: coupon } = await supabaseAdmin
+          .from("coupons")
+          .select(
+            "id, code, type, value, plan_id, usage_count, usage_limit, expires_at, is_active",
+          )
+          .ilike("code", normalizedCode)
+          .maybeSingle();
+
+        if (!coupon || !coupon.is_active) {
+          return NextResponse.json(
+            { error: "Kode kupon tidak valid atau tidak aktif." },
+            { status: 400 },
+          );
+        }
+        if (
+          coupon.expires_at &&
+          new Date(coupon.expires_at).getTime() < Date.now()
+        ) {
+          return NextResponse.json(
+            { error: "Kode kupon sudah kedaluwarsa." },
+            { status: 400 },
+          );
+        }
+        if (
+          coupon.usage_limit !== null &&
+          Number(coupon.usage_count ?? 0) >= Number(coupon.usage_limit)
+        ) {
+          return NextResponse.json(
+            { error: "Kuota penggunaan kupon sudah habis." },
+            { status: 400 },
+          );
+        }
+        if (coupon.plan_id) {
+          const { data: restrictedPlan } = await supabaseAdmin
+            .from("subscription_plans")
+            .select("name, duration_days")
+            .eq("id", coupon.plan_id)
+            .maybeSingle();
+          const expectedDays = months === 3 ? 90 : 30;
+          if (
+            restrictedPlan &&
+            Number(restrictedPlan.duration_days) !== expectedDays
+          ) {
+            return NextResponse.json(
+              {
+                error: `Kupon ini hanya berlaku untuk paket ${restrictedPlan.name}.`,
+              },
+              { status: 400 },
+            );
+          }
+        }
+
+        appliedCouponId = coupon.id;
+        discountAmount =
+          coupon.type === "percentage"
+            ? Math.round((plan.price * Number(coupon.value)) / 100)
+            : Math.min(plan.price, Math.round(Number(coupon.value)));
+      }
+
+      const finalAmount = Math.max(0, plan.price - discountAmount);
 
       const { data: authUserData, error: authUserError } =
         await supabaseAdmin.auth.admin.getUserById(userId);
@@ -57,14 +125,17 @@ export async function POST(req: Request) {
       const signature = createSignature(
         merchantCode,
         merchantOrderId,
-        plan.price,
+        finalAmount,
         apiKey,
       );
 
       await supabaseAdmin.from("orders").insert({
         merchant_order_id: merchantOrderId,
         user_id: userId,
-        amount: plan.price,
+        amount: finalAmount,
+        subtotal_amount: plan.price,
+        discount_amount: discountAmount,
+        coupon_id: appliedCouponId,
         status: "PENDING",
         payment_method: PAYMENT_METHOD,
       });
@@ -74,7 +145,7 @@ export async function POST(req: Request) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           merchantCode,
-          paymentAmount: plan.price,
+          paymentAmount: finalAmount,
           paymentMethod: PAYMENT_METHOD,
           merchantOrderId,
           productDetails: `Langganan Rapi Studio (${plan.label})`,
@@ -94,6 +165,11 @@ export async function POST(req: Request) {
           { status: 502 },
         );
       }
+
+      await supabaseAdmin
+        .from("orders")
+        .update({ payment_url: duitkuData.paymentUrl })
+        .eq("merchant_order_id", merchantOrderId);
 
       return NextResponse.json({
         paymentUrl: duitkuData.paymentUrl,

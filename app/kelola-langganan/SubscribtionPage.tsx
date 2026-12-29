@@ -38,6 +38,14 @@ function formatDateTime(iso: string): string {
   });
 }
 
+const PAYMENT_EXPIRY_MS = 60 * 60 * 1000; // 60 minutes (matches Duitku expiryPeriod)
+
+function isOrderExpired(dateStr: string): boolean {
+  const createdMs = new Date(dateStr).getTime();
+  if (Number.isNaN(createdMs)) return false;
+  return Date.now() - createdMs > PAYMENT_EXPIRY_MS;
+}
+
 function getStatusBadge(status: string) {
   const upper = status.toUpperCase();
   if (upper === "PAID") {
@@ -133,6 +141,21 @@ export default function SubscriptionPage() {
       ? "3month"
       : "1month"
     : undefined;
+
+  const isPendingPayment = (transaction: TransactionDTO) =>
+    getStatusBadge(transaction.status).label === "Menunggu"; // same rule as the badge
+
+  const resumePayment = (transaction: TransactionDTO) => {
+    if (!isPendingPayment(transaction)) return;
+
+    if (!transaction.payment_url) {
+      console.log("Pending transaction without payment_url:", transaction);
+      alert("Link pembayaran tidak tersedia.");
+      return;
+    }
+
+    window.location.href = transaction.payment_url;
+  };
 
   return (
     <main className="min-h-screen bg-[#F8F7FF] px-4 py-8 text-gray-900 sm:px-6 lg:px-10 lg:py-12">
@@ -386,9 +409,24 @@ export default function SubscriptionPage() {
               {/* Responsive transaction list */}
               <div className="divide-y divide-gray-100 md:hidden">
                 {transactions.map((transaction) => {
-                  const badge = getStatusBadge(transaction.status);
+                  const isPending =
+                    transaction.status.toUpperCase() === "PENDING";
+                  const expired = isPending && isOrderExpired(transaction.date);
+                  const badge = getStatusBadge(
+                    expired ? "EXPIRED" : transaction.status,
+                  );
+                  const canResume =
+                    isPending && !expired && Boolean(transaction.payment_url);
                   return (
-                    <div key={transaction.id} className="space-y-3 p-5">
+                    <div
+                      key={transaction.id}
+                      onClick={() => resumePayment(transaction)}
+                      className={`space-y-3 p-5 ${
+                        canResume
+                          ? "cursor-pointer transition hover:bg-amber-50/60"
+                          : ""
+                      }`}
+                    >
                       <div className="flex items-start justify-between gap-3">
                         <div>
                           <p className="font-semibold text-gray-900">
@@ -404,16 +442,23 @@ export default function SubscriptionPage() {
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between">
+                      <div className="flex items-center justify-between gap-2">
                         <span className="text-xs text-gray-400">
                           {transaction.id}
                         </span>
-                        <span
-                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${badge.className}`}
-                        >
-                          <CheckCircle2 size={14} />
-                          {badge.label}
-                        </span>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${badge.className}`}
+                          >
+                            <CheckCircle2 size={14} />
+                            {badge.label}
+                          </span>
+                          {canResume && (
+                            <span className="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white">
+                              Lanjut Bayar
+                            </span>
+                          )}
+                        </div>
                       </div>
                     </div>
                   );
@@ -434,11 +479,30 @@ export default function SubscriptionPage() {
 
                   <tbody className="divide-y divide-gray-100">
                     {transactions.map((transaction) => {
-                      const badge = getStatusBadge(transaction.status);
+                      const isPending =
+                        transaction.status.toUpperCase() === "PENDING";
+                      const expired =
+                        isPending && isOrderExpired(transaction.date);
+                      const badge = getStatusBadge(
+                        expired ? "EXPIRED" : transaction.status,
+                      );
+                      const canResume =
+                        isPending &&
+                        !expired &&
+                        Boolean(transaction.payment_url);
                       return (
                         <tr
                           key={transaction.id}
-                          className="transition hover:bg-gray-50/70"
+                          onClick={() => {
+                            if (canResume && transaction.payment_url) {
+                              window.location.href = transaction.payment_url;
+                            }
+                          }}
+                          className={`transition ${
+                            canResume
+                              ? "cursor-pointer hover:bg-amber-50/60"
+                              : "hover:bg-gray-50/70"
+                          }`}
                         >
                           <td className="whitespace-nowrap px-6 py-4 text-gray-600">
                             {formatDateTime(transaction.date)}
@@ -450,12 +514,19 @@ export default function SubscriptionPage() {
                             {formatRupiah(transaction.amount)}
                           </td>
                           <td className="px-6 py-4">
-                            <span
-                              className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${badge.className}`}
-                            >
-                              <CheckCircle2 size={14} />
-                              {badge.label}
-                            </span>
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold ${badge.className}`}
+                              >
+                                <CheckCircle2 size={14} />
+                                {badge.label}
+                              </span>
+                              {canResume && (
+                                <span className="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-semibold text-white">
+                                  Lanjut Bayar
+                                </span>
+                              )}
+                            </div>
                           </td>
                           <td className="whitespace-nowrap px-6 py-4 text-xs text-gray-400">
                             {transaction.id}

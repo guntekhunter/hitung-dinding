@@ -31,6 +31,7 @@ export interface TransactionDTO {
   amount: number;
   status: string;
   payment_method: string | null;
+  payment_url: string | null;
 }
 
 function resolveLegacyPlanMatch(
@@ -149,7 +150,7 @@ export async function GET(req: NextRequest) {
     const { data: rawOrders, error: ordersError } = await supabaseAdmin
       .from("orders")
       .select(
-        "id, merchant_order_id, amount, status, payment_method, created_at, plan_id",
+        "id, merchant_order_id, amount, status, payment_method, payment_url, created_at, plan_id",
       )
       .eq("user_id", userId)
       .order("created_at", { ascending: false })
@@ -173,6 +174,7 @@ export async function GET(req: NextRequest) {
       amount: Number(o.amount ?? 0),
       status: o.status ?? "PENDING",
       payment_method: o.payment_method,
+      payment_url: o.payment_url ?? null,
     }));
 
     return NextResponse.json({

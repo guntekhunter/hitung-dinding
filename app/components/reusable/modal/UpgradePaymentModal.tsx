@@ -1,9 +1,25 @@
 "use client";
 
 import { useState } from "react";
-import { X } from "lucide-react";
+import { Tag, X } from "lucide-react";
 import PaymentCard from "../PaymentCard";
 import { useAuthStore } from "../../../store/useAuthStore";
+
+interface AppliedCoupon {
+  code: string;
+  type: "percentage" | "fixed";
+  value: number;
+  restrictedPlanDays: number | null;
+}
+
+const PLAN_BASE_PRICES: Record<"1month" | "3month", number> = {
+  "1month": 89999,
+  "3month": 150000,
+};
+
+function formatRupiah(amount: number): string {
+  return amount.toLocaleString("id-ID");
+}
 
 interface UpgradePaymentModalProps {
   isOpen: boolean;
@@ -23,8 +39,80 @@ export default function UpgradePaymentModal({
     null,
   );
   const [error, setError] = useState<string | null>(null);
+  const [couponInput, setCouponInput] = useState("");
+  const [couponLoading, setCouponLoading] = useState(false);
+  const [couponError, setCouponError] = useState<string | null>(null);
+  const [appliedCoupon, setAppliedCoupon] = useState<AppliedCoupon | null>(null);
 
   if (!isOpen) return null;
+
+  const getDiscountedPrice = (plan: "1month" | "3month"): number => {
+    const base = PLAN_BASE_PRICES[plan];
+    if (!appliedCoupon) return base;
+    const planDays = plan === "3month" ? 90 : 30;
+    if (
+      appliedCoupon.restrictedPlanDays != null &&
+      appliedCoupon.restrictedPlanDays !== planDays
+    ) {
+      return base;
+    }
+    const discount =
+      appliedCoupon.type === "percentage"
+        ? Math.round((base * appliedCoupon.value) / 100)
+        : Math.min(base, Math.round(appliedCoupon.value));
+    return Math.max(0, base - discount);
+  };
+
+  const handleApplyCoupon = async () => {
+    const code = couponInput.trim().toUpperCase();
+    if (!code) {
+      setCouponError("Masukkan kode kupon terlebih dahulu.");
+      return;
+    }
+    setCouponLoading(true);
+    setCouponError(null);
+    try {
+      const res = await fetch("/api/coupons/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code, planMonths: 1 }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.coupon) {
+        // If rejected due to 3-month restriction, try validating against 3month
+        const res3 = await fetch("/api/coupons/validate", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ code, planMonths: 3 }),
+        });
+        const data3 = await res3.json();
+        if (!res3.ok || !data3.coupon) {
+          throw new Error(data.error || "Kode kupon tidak valid.");
+        }
+        setAppliedCoupon({
+          code: data3.coupon.code,
+          type: data3.coupon.type,
+          value: data3.coupon.value,
+          restrictedPlanDays: data3.coupon.restrictedPlanDays ?? null,
+        });
+      } else {
+        setAppliedCoupon({
+          code: data.coupon.code,
+          type: data.coupon.type,
+          value: data.coupon.value,
+          restrictedPlanDays: data.coupon.restrictedPlanDays ?? null,
+        });
+      }
+      setCouponInput("");
+    } catch (err) {
+      setAppliedCoupon(null);
+      setCouponError(
+        err instanceof Error ? err.message : "Gagal memvalidasi kupon.",
+      );
+    } finally {
+      setCouponLoading(false);
+    }
+  };
 
   const handleDirectCheckout = async (plan: "1month" | "3month") => {
     if (onUpdatePayment) {
@@ -32,7 +120,10 @@ export default function UpgradePaymentModal({
     }
 
     if (!user?.id) {
-      window.location.href = `/payment?plan=${plan}`;
+      const couponParam = appliedCoupon
+        ? `&coupon=${encodeURIComponent(appliedCoupon.code)}`
+        : "";
+      window.location.href = `/payment?plan=${plan}${couponParam}`;
       return;
     }
 
@@ -46,6 +137,7 @@ export default function UpgradePaymentModal({
           userId: user.id,
           planMonths: plan === "3month" ? 3 : 1,
           returnPath: window.location.pathname,
+          couponCode: appliedCoupon?.code ?? undefined,
         }),
       });
       const data = await res.json();
@@ -60,6 +152,9 @@ export default function UpgradePaymentModal({
       setLoadingPlan(null);
     }
   };
+
+  const price1Month = getDiscountedPrice("1month");
+  const price3Month = getDiscountedPrice("3month");
 
   return (
     <div
@@ -88,6 +183,82 @@ export default function UpgradePaymentModal({
           </p>
         </div>
 
+        {/* Coupon Input */}
+        <div className="mx-auto mb-6 max-w-3xl">
+          <div className="rounded-xl border border-gray-200 bg-gray-50 p-3.5 sm:p-4">
+            <label
+              htmlFor="upgrade-coupon-input"
+              className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-gray-600"
+            >
+              <Tag className="h-3.5 w-3.5 text-indigo-600" />
+              Kode Kupon Diskon
+            </label>
+            {appliedCoupon ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+                <span>
+                  Kupon <strong>{appliedCoupon.code}</strong> diterapkan (
+                  {appliedCoupon.type === "percentage"
+                    ? `Diskon ${appliedCoupon.value}%`
+                    : `Potongan Rp ${formatRupiah(appliedCoupon.value)}`}
+                  )
+                  {appliedCoupon.restrictedPlanDays !== null && (
+                    <span className="ml-1 text-xs text-emerald-700">
+                      • Khusus paket{" "}
+                      {appliedCoupon.restrictedPlanDays === 90
+                        ? "3 bulan"
+                        : "1 bulan"}
+                    </span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAppliedCoupon(null);
+                    setCouponError(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-emerald-700 transition hover:bg-emerald-100"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Hapus
+                </button>
+              </div>
+            ) : (
+              <div className="flex gap-2">
+                <input
+                  id="upgrade-coupon-input"
+                  type="text"
+                  value={couponInput}
+                  onChange={(e) => {
+                    setCouponInput(e.target.value.toUpperCase());
+                    if (couponError) setCouponError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      handleApplyCoupon();
+                    }
+                  }}
+                  placeholder="Masukkan kode kupon (mis. WELCOME20)"
+                  className="flex-1 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyCoupon}
+                  disabled={couponLoading}
+                  className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {couponLoading ? "Cek..." : "Terapkan"}
+                </button>
+              </div>
+            )}
+            {couponError && (
+              <p className="mt-2 text-xs font-medium text-red-600">
+                {couponError}
+              </p>
+            )}
+          </div>
+        </div>
+
         {/* Payment plans */}
         {error && (
           <div className="mx-auto mb-6 max-w-3xl rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-center text-sm text-red-700">
@@ -109,10 +280,10 @@ export default function UpgradePaymentModal({
               plan="1month"
               onSelect={() => handleDirectCheckout("1month")}
               loading={loadingPlan === "1month"}
-              price="89.999"
+              price={formatRupiah(price1Month)}
               totalValue="Rp 299.000"
-              todayPrice="Rp 89.999"
-              discountText="HEMAT Rp209.001 (69,9%)"
+              todayPrice={`Rp ${formatRupiah(price1Month)}`}
+              discountText={`HEMAT Rp${formatRupiah(299000 - price1Month)} (${(((299000 - price1Month) / 299000) * 100).toFixed(1)}%)`}
               countdown="10:30:20"
               features={[
                 {
@@ -157,10 +328,10 @@ export default function UpgradePaymentModal({
               plan="3month"
               onSelect={() => handleDirectCheckout("3month")}
               loading={loadingPlan === "3month"}
-              price="150.000"
+              price={formatRupiah(price3Month)}
               totalValue="Rp 697.500"
-              todayPrice="Rp 150.000"
-              discountText="HEMAT Rp747.000 (83,28%)"
+              todayPrice={`Rp ${formatRupiah(price3Month)}`}
+              discountText={`HEMAT Rp${formatRupiah(897000 - price3Month)} (${(((897000 - price3Month) / 897000) * 100).toFixed(2)}%)`}
               countdown="10:30:20"
               features={[
                 {
