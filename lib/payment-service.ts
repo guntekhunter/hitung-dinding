@@ -22,7 +22,7 @@ export async function processPaidOrder(
   // 1. Fetch order
   const { data: order, error: fetchError } = await supabaseAdmin
     .from("orders")
-    .select("id, user_id, status, amount")
+    .select("id, user_id, status, amount, subtotal_amount")
     .eq("merchant_order_id", merchantOrderId)
     .maybeSingle();
 
@@ -51,7 +51,9 @@ export async function processPaidOrder(
       .eq("merchant_order_id", merchantOrderId);
 
     if (order.user_id) {
-      const durationDays = Number(order.amount) >= 150000 ? 90 : 30;
+      const baseAmount = Number(order.subtotal_amount ?? order.amount);
+      const durationDays = baseAmount >= 150000 ? 90 : 30;
+      const planCode = durationDays >= 90 ? "3month" : "1month";
       const { data: existingSub } = await supabaseAdmin
         .from("subscriptions")
         .select("id, expired_at")
@@ -68,6 +70,7 @@ export async function processPaidOrder(
         await supabaseAdmin
           .from("subscriptions")
           .update({
+            plan: planCode,
             status: "active",
             expired_at: newExpiredAt,
             order_id: merchantOrderId,
@@ -77,7 +80,7 @@ export async function processPaidOrder(
       } else {
         await supabaseAdmin.from("subscriptions").insert({
           user_id: order.user_id,
-          plan: durationDays >= 90 ? "3month" : "1month",
+          plan: planCode,
           status: "active",
           expired_at: newExpiredAt,
           order_id: merchantOrderId,
