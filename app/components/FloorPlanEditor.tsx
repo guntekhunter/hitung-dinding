@@ -66,8 +66,9 @@ export type FloorPlanWall = {
 
 const PX_PER_METER = 60;
 const SNAP_STEP_METERS = 0.25;
-const ENDPOINT_SNAP_METERS = 0.35;
+const ENDPOINT_SNAP_METERS = 0.2;
 const WALL_THICKNESS_METERS = 0.15;
+const ALIGN_SNAP_METERS = 0.12;
 const DIM_OFFSET_PX = 30;
 
 /** Blueprint palette. Change these to retheme the whole canvas. */
@@ -650,7 +651,12 @@ export function FloorPlanCanvas({
   }, [onUndo, onRedo]);
 
   const clientToMeters = useCallback(
-    (clientX: number, clientY: number, snap = true) => {
+    (
+      clientX: number,
+      clientY: number,
+      snap = true,
+      exclude?: { x: number; y: number }, // the point being dragged
+    ) => {
       const svg = svgRef.current;
       if (!svg) return { x: 0, y: 0 };
       const rect = svg.getBoundingClientRect();
@@ -659,19 +665,55 @@ export function FloorPlanCanvas({
 
       if (!snap) return { x: rawX, y: rawY };
 
-      // Snap to existing wall endpoints first
-      for (const w of walls) {
-        if (Math.hypot(rawX - w.x1, rawY - w.y1) < ENDPOINT_SNAP_METERS) {
-          return { x: w.x1, y: w.y1 };
-        }
-        if (Math.hypot(rawX - w.x2, rawY - w.y2) < ENDPOINT_SNAP_METERS) {
-          return { x: w.x2, y: w.y2 };
-        }
+      let points = walls.flatMap((w) => [
+        { x: w.x1, y: w.y1 },
+        { x: w.x2, y: w.y2 },
+      ]);
+      if (drawStart) points.push(drawStart);
+      if (exclude) {
+        points = points.filter(
+          (p) => Math.hypot(p.x - exclude.x, p.y - exclude.y) > 0.001,
+        );
       }
 
-      return { x: snapValue(rawX), y: snapValue(rawY) };
+      // 1. Join to the nearest endpoint
+      let nearest: { x: number; y: number } | null = null;
+      let bestDist = ENDPOINT_SNAP_METERS;
+      for (const p of points) {
+        const d = Math.hypot(rawX - p.x, rawY - p.y);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = p;
+        }
+      }
+      if (nearest) return { x: nearest.x, y: nearest.y };
+
+      // 2. Line up with another point on each axis, otherwise use the grid
+      const snapAxis = (raw: number, values: number[]) => {
+        let result = snapValue(raw);
+        let best = ALIGN_SNAP_METERS;
+        for (const v of values) {
+          const d = Math.abs(raw - v);
+          if (d <= best) {
+            best = d;
+            result = v;
+          }
+        }
+        return result;
+      };
+
+      return {
+        x: snapAxis(
+          rawX,
+          points.map((p) => p.x),
+        ),
+        y: snapAxis(
+          rawY,
+          points.map((p) => p.y),
+        ),
+      };
     },
-    [pan, zoom, walls],
+    [pan, zoom, walls, drawStart],
   );
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -852,7 +894,7 @@ export function FloorPlanCanvas({
     }
 
     if (dragJoint) {
-      const pt = clientToMeters(e.clientX, e.clientY, true);
+      const pt = clientToMeters(e.clientX, e.clientY, true, dragJoint);
       if (pt.x !== dragJoint.x || pt.y !== dragJoint.y) {
         onMoveJoint(dragJoint.x, dragJoint.y, pt.x, pt.y);
         setDragJoint(pt);
@@ -861,7 +903,8 @@ export function FloorPlanCanvas({
     }
 
     if (dragWall) {
-      const pt = clientToMeters(e.clientX, e.clientY, true);
+      const raw = clientToMeters(e.clientX, e.clientY, false);
+      const pt = { x: snapValue(raw.x), y: snapValue(raw.y) };
       const dx = Number((pt.x - dragWall.lastX).toFixed(2));
       const dy = Number((pt.y - dragWall.lastY).toFixed(2));
       if (dx !== 0 || dy !== 0) {
@@ -1131,8 +1174,12 @@ export function FloorPlanCanvas({
                       ev.stopPropagation();
                       onSelectWall(w.id);
                       onSelectOpening(null);
-                      const pt = clientToMeters(ev.clientX, ev.clientY, true);
-                      setDragWall({ id: w.id, lastX: pt.x, lastY: pt.y });
+                      const raw = clientToMeters(ev.clientX, ev.clientY, false);
+                      setDragWall({
+                        id: w.id,
+                        lastX: snapValue(raw.x),
+                        lastY: snapValue(raw.y),
+                      });
                     }
                   }}
                 />
