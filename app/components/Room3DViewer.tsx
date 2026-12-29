@@ -1195,9 +1195,9 @@ export default function Room3DViewer({
     <div className="relative w-full h-full bg-slate-900">
       {/* Top-left 3D controls */}
       <div className="absolute top-3 left-3 z-10 bg-white/95 backdrop-blur border border-slate-200 rounded-xl px-3 py-2 shadow-sm flex flex-wrap items-center gap-3 text-xs text-slate-700">
-        <span className="font-bold text-[#7B6DED]">Tampilan 3D</span>
-        <span className="text-slate-300">|</span>
-        <label className="flex items-center gap-1.5 cursor-pointer">
+        {/* <span className="font-bold text-[#7B6DED]">Tampilan 3D</span>
+        <span className="text-slate-300">|</span> */}
+        {/* <label className="flex items-center gap-1.5 cursor-pointer">
           <span>Dinding:</span>
           <input
             type="color"
@@ -1205,7 +1205,7 @@ export default function Room3DViewer({
             onChange={(e) => setWallColor(e.target.value)}
             className="w-5 h-5 rounded cursor-pointer border-0 p-0"
           />
-        </label>
+        </label> */}
         <label className="flex items-center gap-1.5 cursor-pointer">
           <span>Lantai:</span>
           <input

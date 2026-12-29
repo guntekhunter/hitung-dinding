@@ -30,6 +30,7 @@ import { usePathname } from "next/navigation";
 
 import { callWorker, warmupWorker } from "../utils/workerManager";
 import { insetPolygon } from "../function/geometry";
+import { FurnitureElevationShape } from "./FurnitureElevationShape";
 
 const useWorker = () => {
   const postMessage = useCallback((message: any) => {
@@ -61,6 +62,40 @@ interface WallEditorProps {
   readOnly?: boolean;
   mockupCorners?: { x: number; y: number }[];
   forceColoringMode?: boolean;
+  fpWalls?: {
+    id: string;
+    name: string;
+    x1: number;
+    y1: number;
+    x2: number;
+    y2: number;
+    heightMeters: number;
+  }[];
+  fpFurniture?: {
+    id: string;
+    furnitureId: string;
+    name: string;
+    category: string;
+    x: number;
+    y: number;
+    widthMeters: number;
+    lengthMeters: number;
+    heightMeters: number;
+    rotationDeg: number;
+    modelUrl: string;
+    elevation_url?: string | null;
+    elevationMeters?: number;
+    wallId?: string | null;
+  }[];
+  onUpdateFpFurniture?: (
+    id: string,
+    patch: Partial<{
+      x: number;
+      y: number;
+      elevationMeters: number;
+      wallId: string | null;
+    }>,
+  ) => void;
 }
 
 /** Renders a tiled texture image as the ceiling wall background fill */
@@ -4558,6 +4593,132 @@ const WallEditor = forwardRef((props: WallEditorProps, ref) => {
               );
             })()}
         </Layer>
+        {(() => {
+          const fpWalls = props.fpWalls;
+          const fpFurniture = props.fpFurniture;
+          if (
+            !fpWalls ||
+            fpWalls.length === 0 ||
+            !fpFurniture ||
+            fpFurniture.length === 0 ||
+            !activeWall ||
+            activeWall.type !== "wall" ||
+            !points ||
+            points.length < 3
+          ) {
+            return null;
+          }
+          const fpWall = fpWalls.find((fp) => fp.name === activeWall.name);
+          if (!fpWall) return null;
+          const len = Math.hypot(fpWall.x2 - fpWall.x1, fpWall.y2 - fpWall.y1);
+          if (len < 0.01) return null;
+          const ux = (fpWall.x2 - fpWall.x1) / len;
+          const uz = (fpWall.y2 - fpWall.y1) / len;
+          const nx = -uz;
+          const nz = ux;
+          const originX = Math.min(...points.map((p) => p.x));
+          const floorY = Math.max(...points.map((p) => p.y));
+
+          const projected = fpFurniture
+            .map((item) => {
+              const along =
+                (item.x - fpWall.x1) * ux + (item.y - fpWall.y1) * uz;
+              const perp =
+                (item.x - fpWall.x1) * nx + (item.y - fpWall.y1) * nz;
+              const yaw = (-item.rotationDeg * Math.PI) / 180;
+              const widthAlongWall =
+                Math.abs(Math.cos(yaw) * ux - Math.sin(yaw) * uz) *
+                  item.widthMeters +
+                Math.abs(Math.sin(yaw) * ux + Math.cos(yaw) * uz) *
+                  item.lengthMeters;
+              const belongsToWall =
+                item.wallId === fpWall.id ||
+                (!item.wallId &&
+                  along >= -widthAlongWall / 2 &&
+                  along <= len + widthAlongWall / 2 &&
+                  Math.abs(perp) <= 1.5);
+              if (!belongsToWall) return null;
+              return { item, along, perp, widthAlongWall };
+            })
+            .filter(Boolean) as {
+            item: NonNullable<WallEditorProps["fpFurniture"]>[number];
+            along: number;
+            perp: number;
+            widthAlongWall: number;
+          }[];
+
+          if (projected.length === 0) return null;
+
+          return (
+            <Layer>
+              {projected.map(({ item, along, perp, widthAlongWall }) => {
+                const wPx = Math.max(12, widthAlongWall * SCALE);
+                const hPx = Math.max(12, item.heightMeters * SCALE);
+                const elevPx = (item.elevationMeters ?? 0) * SCALE;
+                const xPx = originX + along * SCALE - wPx / 2;
+                const yPx = floorY - elevPx - hPx;
+                const canDrag = !props.readOnly && !!props.onUpdateFpFurniture;
+
+                return (
+                  <Group
+                    key={`fp-elev-${item.id}`}
+                    x={xPx}
+                    y={yPx}
+                    draggable={canDrag}
+                    onMouseEnter={(e: any) => {
+                      if (!canDrag) return;
+                      const stage = e.target.getStage();
+                      if (stage) stage.container().style.cursor = "move";
+                    }}
+                    onMouseLeave={(e: any) => {
+                      const stage = e.target.getStage();
+                      if (stage) stage.container().style.cursor = "default";
+                    }}
+                    onDragEnd={(e: any) => {
+                      if (!props.onUpdateFpFurniture) return;
+                      const newX = e.target.x();
+                      const newY = e.target.y();
+                      const halfW = widthAlongWall / 2;
+                      const rawAlong = (newX + wPx / 2 - originX) / SCALE;
+                      const clampedAlong =
+                        len > widthAlongWall
+                          ? Math.min(len - halfW, Math.max(halfW, rawAlong))
+                          : len / 2;
+                      const newElev = Math.max(
+                        0,
+                        (floorY - (newY + hPx)) / SCALE,
+                      );
+                      const worldX = fpWall.x1 + ux * clampedAlong + nx * perp;
+                      const worldY = fpWall.y1 + uz * clampedAlong + nz * perp;
+                      props.onUpdateFpFurniture(item.id, {
+                        x: Number(worldX.toFixed(3)),
+                        y: Number(worldY.toFixed(3)),
+                        elevationMeters: Number(newElev.toFixed(3)),
+                        wallId: fpWall.id,
+                      });
+                    }}
+                  >
+                    <FurnitureElevationShape
+                      name={item.name}
+                      category={item.category}
+                      width={wPx}
+                      height={hPx}
+                      dimLabel={`${widthAlongWall.toFixed(2)}×${item.heightMeters.toFixed(2)}m`}
+                      modelUrl={item.modelUrl}
+                      elevationUrl={item.elevation_url}
+                      widthMeters={item.widthMeters}
+                      lengthMeters={item.lengthMeters}
+                      heightMeters={item.heightMeters}
+                      relYawRad={
+                        (-item.rotationDeg * Math.PI) / 180 + Math.atan2(uz, ux)
+                      }
+                    />
+                  </Group>
+                );
+              })}
+            </Layer>
+          );
+        })()}
       </Stage>
 
       {editingIndex !== null &&

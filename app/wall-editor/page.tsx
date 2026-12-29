@@ -36,6 +36,7 @@ const Room3DViewer = dynamic(() => import("../components/Room3DViewer"), {
 export default function WallEditorPage() {
   const wallEditorRef = useRef<any>(null);
   const [activeTab, setActiveTab] = useState<"floorplan" | "3d" | "editor" | "coloring">("editor");
+  const [isToolbarOpen, setIsToolbarOpen] = useState(true);
 
   const { walls, activeWallId, setActiveWall, generateWallsFromFloorPlan } = useCanvasStore();
 
@@ -523,16 +524,22 @@ export default function WallEditorPage() {
             designWalls={walls}
             furniture={fpFurniture}
             onMoveFurniture={handleMoveFpFurniture}
+            onUpdateFurniture={handleUpdateFpFurniture}
           />
         ) : (
           <WallEditor
             ref={wallEditorRef}
             forceColoringMode={activeTab === "coloring"}
+            fpWalls={fpWalls}
+            fpFurniture={fpFurniture}
+            onUpdateFpFurniture={handleUpdateFpFurniture}
           />
         )}
       </div>
-      <div className="h-[60vh] md:h-full border-t md:border-t-0 md:border-l border-[#E5E5E5] flex flex-col w-full md:w-[35%]">
-        <div className="flex bg-white border-b border-gray-200 shrink-0">
+      <div
+        className={`${isToolbarOpen ? "h-[60vh]" : "h-auto"} md:h-full border-t md:border-t-0 md:border-l border-[#E5E5E5] flex flex-col w-full md:w-[35%]`}
+      >
+        <div className="flex items-stretch bg-white border-b border-gray-200 shrink-0">
           <button
             className={`flex-1 py-3 text-xs font-bold transition-colors ${activeTab === "floorplan" ? "text-[#7B6DED] border-b-2 border-[#7B6DED]" : "text-gray-500 hover:text-gray-700 hover:bg-gray-50"}`}
             onClick={() => setActiveTab("floorplan")}
@@ -557,8 +564,25 @@ export default function WallEditorPage() {
           >
             Material & Warna
           </button>
+          <button
+            type="button"
+            onClick={() => setIsToolbarOpen((prev) => !prev)}
+            aria-label={isToolbarOpen ? "Sembunyikan toolbar" : "Tampilkan toolbar"}
+            title={isToolbarOpen ? "Sembunyikan toolbar" : "Tampilkan toolbar"}
+            className="md:hidden px-3 border-l border-gray-200 text-gray-600 hover:text-[#7B6DED] hover:bg-gray-50 flex items-center justify-center shrink-0 transition-colors"
+          >
+            <svg
+              className={`w-4 h-4 transition-transform ${isToolbarOpen ? "" : "rotate-180"}`}
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+              strokeWidth={2}
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
+            </svg>
+          </button>
         </div>
-        <div className="flex-1 overflow-hidden relative">
+        <div className={`${isToolbarOpen ? "flex-1" : "hidden"} md:block md:flex-1 overflow-hidden relative`}>
           <div
             className={`absolute inset-0 overflow-y-auto overflow-x-hidden ${activeTab === "floorplan" || activeTab === "3d" ? "block" : "hidden"}`}
           >

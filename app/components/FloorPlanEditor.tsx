@@ -165,8 +165,14 @@ function dimensionOffsetPx(
       o.id !== w.id &&
       [0.5, 1, 2, 4, 8, 16].some(
         (d) =>
-          projectPointOnSegment(mx + n.x * d, my + n.y * d, o.x1, o.y1, o.x2, o.y2)
-            .dist < 0.26,
+          projectPointOnSegment(
+            mx + n.x * d,
+            my + n.y * d,
+            o.x1,
+            o.y1,
+            o.x2,
+            o.y2,
+          ).dist < 0.26,
       ),
   );
   if (blocked) return DIM_OFFSET_PX;
@@ -277,7 +283,14 @@ function OpeningSymbol({
   return (
     <g stroke={color} strokeWidth={1.3} fill="none">
       {/* Cut the wall */}
-      <rect x={0} y={-h - 1} width={width} height={h * 2 + 2} fill={BP.paper} stroke="none" />
+      <rect
+        x={0}
+        y={-h - 1}
+        width={width}
+        height={h * 2 + 2}
+        fill={BP.paper}
+        stroke="none"
+      />
       {/* Jambs */}
       <line x1={0} y1={-h} x2={0} y2={h} />
       <line x1={width} y1={-h} x2={width} y2={h} />
@@ -285,7 +298,10 @@ function OpeningSymbol({
       {type === "door" && (
         <g transform={flip ? "scale(1,-1)" : undefined}>
           <rect x={0} y={0} width={3} height={width} />
-          <path d={`M ${width} 0 A ${width} ${width} 0 0 1 0 ${width}`} opacity={0.65} />
+          <path
+            d={`M ${width} 0 A ${width} ${width} 0 0 1 0 ${width}`}
+            opacity={0.65}
+          />
         </g>
       )}
       {type === "window" && (
@@ -346,15 +362,35 @@ function FurnitureSymbol({
         <rect x={x} y={y} width={w} height={l * 0.05} />
         {[-0.43, 0.05].map((px) => (
           <g key={px}>
-            <rect x={w * px} y={y + l * 0.09} width={w * 0.38} height={l * 0.17} rx={5} />
-            <rect x={w * px + 3} y={y + l * 0.09 + 3} width={w * 0.38 - 6} height={l * 0.17 - 6} rx={3} opacity={0.4} />
+            <rect
+              x={w * px}
+              y={y + l * 0.09}
+              width={w * 0.38}
+              height={l * 0.17}
+              rx={5}
+            />
+            <rect
+              x={w * px + 3}
+              y={y + l * 0.09 + 3}
+              width={w * 0.38 - 6}
+              height={l * 0.17 - 6}
+              rx={3}
+              opacity={0.4}
+            />
           </g>
         ))}
         <line x1={x} y1={y + l * 0.33} x2={-x} y2={y + l * 0.33} />
         {/* Striped bed runner */}
         <rect x={x} y={l * 0.2} width={w} height={l * 0.18} />
         {Array.from({ length: 9 }, (_, i) => (
-          <line key={i} x1={x + (w * (i + 1)) / 10} y1={l * 0.2} x2={x + (w * (i + 1)) / 10} y2={l * 0.38} opacity={0.35} />
+          <line
+            key={i}
+            x1={x + (w * (i + 1)) / 10}
+            y1={l * 0.2}
+            x2={x + (w * (i + 1)) / 10}
+            y2={l * 0.38}
+            opacity={0.35}
+          />
         ))}
       </>
     );
@@ -377,14 +413,29 @@ function FurnitureSymbol({
         {Array.from({ length: count }, (_, i) => {
           const hx = x + (w * (i + 0.5)) / count;
           const tilt = i % 3 === 0 ? 3 : -1;
-          return <line key={i} x1={hx - tilt} y1={-l * 0.32} x2={hx + tilt} y2={l * 0.32} />;
+          return (
+            <line
+              key={i}
+              x1={hx - tilt}
+              y1={-l * 0.32}
+              x2={hx + tilt}
+              y2={l * 0.32}
+            />
+          );
         })}
       </>
     );
   } else if (is(/chair|kursi/)) {
     body = (
       <>
-        <rect x={x + w * 0.1} y={y + l * 0.2} width={w * 0.8} height={l * 0.75} rx={6} fill={fill} />
+        <rect
+          x={x + w * 0.1}
+          y={y + l * 0.2}
+          width={w * 0.8}
+          height={l * 0.75}
+          rx={6}
+          fill={fill}
+        />
         <rect x={x} y={y} width={w} height={l * 0.18} rx={4} fill={fill} />
       </>
     );
@@ -397,7 +448,14 @@ function FurnitureSymbol({
         {!is(/table|desk|meja/) && !hung && (
           <line x1={x} y1={-y - inset * 1.5} x2={-x} y2={-y - inset * 1.5} />
         )}
-        <rect x={x + inset} y={y + inset} width={w - inset * 2} height={l - inset * 2} rx={2} opacity={0.35} />
+        <rect
+          x={x + inset}
+          y={y + inset}
+          width={w - inset * 2}
+          height={l - inset * 2}
+          rx={2}
+          opacity={0.35}
+        />
       </>
     );
   }
@@ -460,8 +518,20 @@ export function FloorPlanCanvas({
   onUpdateFurniture,
 }: FloorPlanCanvasProps) {
   const svgRef = useRef<SVGSVGElement | null>(null);
-  const [zoom, setZoom] = useState(1);
-  const [pan, setPan] = useState({ x: 80, y: 80 });
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [view, setView] = useState({ zoom: 1, pan: { x: 80, y: 80 } });
+  const { zoom, pan } = view;
+
+  const setZoom = useCallback((next: number | ((z: number) => number)) => {
+    setView((v) => ({
+      ...v,
+      zoom: typeof next === "function" ? next(v.zoom) : next,
+    }));
+  }, []);
+
+  const setPan = useCallback((nextPan: { x: number; y: number }) => {
+    setView((v) => ({ ...v, pan: nextPan }));
+  }, []);
   const [isPanning, setIsPanning] = useState(false);
   const panStartRef = useRef({ x: 0, y: 0, panX: 0, panY: 0 });
 
@@ -480,7 +550,9 @@ export function FloorPlanCanvas({
     initialOffset: number;
     initialWidth: number;
   } | null>(null);
-  const [dragJoint, setDragJoint] = useState<{ x: number; y: number } | null>(null);
+  const [dragJoint, setDragJoint] = useState<{ x: number; y: number } | null>(
+    null,
+  );
   const [dragWall, setDragWall] = useState<{
     id: string;
     lastX: number;
@@ -497,6 +569,49 @@ export function FloorPlanCanvas({
     cy: number;
     rotationDeg: number;
   } | null>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault(); // stops the page from zooming or scrolling
+      const svg = svgRef.current;
+      if (!svg) return;
+
+      const unit = e.deltaMode === 1 ? 16 : 1; // lines -> pixels
+      let dx = e.deltaX * unit;
+      let dy = e.deltaY * unit;
+
+      if (e.ctrlKey || e.metaKey) {
+        // Ctrl/Cmd + scroll (or trackpad pinch): zoom toward the cursor
+        const rect = svg.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const step = Math.max(-25, Math.min(25, dy));
+        const factor = Math.exp(-step * 0.005);
+
+        setView((v) => {
+          const nextZoom = Math.max(0.4, Math.min(2.5, v.zoom * factor));
+          const k = nextZoom / v.zoom;
+          return {
+            zoom: nextZoom,
+            pan: { x: mx - (mx - v.pan.x) * k, y: my - (my - v.pan.y) * k },
+          };
+        });
+      } else {
+        // Plain scroll: move around the canvas. Shift + scroll: move sideways
+        if (e.shiftKey && dx === 0) [dx, dy] = [dy, 0];
+        setView((v) => ({
+          ...v,
+          pan: { x: v.pan.x - dx, y: v.pan.y - dy },
+        }));
+      }
+    };
+
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -761,7 +876,7 @@ export function FloorPlanCanvas({
       onMoveFurniture?.(
         dragFurniture.id,
         Number((pt.x - dragFurniture.offsetX).toFixed(2)),
-        Number((pt.y - dragFurniture.offsetY).toFixed(2))
+        Number((pt.y - dragFurniture.offsetY).toFixed(2)),
       );
       return;
     }
@@ -800,21 +915,12 @@ export function FloorPlanCanvas({
     }
   };
 
-  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-    }
-    const factor = e.deltaY < 0 ? 1.1 : 0.9;
-    setZoom((z) =>
-      Math.max(0.4, Math.min(2.5, Number((z * factor).toFixed(2)))),
-    );
-  };
-
   const scale = PX_PER_METER * zoom;
   const wallT = WALL_THICKNESS_METERS * scale;
 
   return (
     <div
+      ref={containerRef}
       className="relative w-full h-full select-none overflow-hidden"
       style={{ backgroundColor: BP.paper }}
       onDragOver={(e) => {
@@ -837,7 +943,7 @@ export function FloorPlanCanvas({
       }}
     >
       {/* Top-left floating hint */}
-      <div className="absolute top-3 left-3 z-10 bg-[#0f2344]/90 backdrop-blur border border-white/15 rounded-md px-3 py-2 text-xs text-slate-300 flex items-center gap-3">
+      {/* <div className="absolute top-3 left-3 z-10 bg-[#0f2344]/90 backdrop-blur border border-white/15 rounded-md px-3 py-2 text-xs text-slate-300 flex items-center gap-3">
         <span className="font-semibold tracking-wide text-[#e0b84c]">
           Langkah 1: Denah Lantai 2D
         </span>
@@ -864,12 +970,35 @@ export function FloorPlanCanvas({
                 : "bukaan"}
           </span>
         )}
-      </div>
+      </div> */}
+      {/* Top-left undo button (mobile only) */}
+      <button
+        type="button"
+        onClick={() => onUndo?.()}
+        aria-label="Undo"
+        className="md:hidden absolute top-3 left-3 z-10 flex h-10 w-10 items-center justify-center rounded-md border border-white/15 bg-[#0f2344]/90 text-slate-200 active:bg-white/20"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          className="h-5 w-5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        >
+          {/* Quarter-circle arrow */}
+          <path d="M19 19A12 12 0 0 0 7 7" />
+          <path d="M11 3 7 7l4 4" />
+        </svg>
+      </button>
 
       {/* Bottom-left title block */}
       <div className="absolute bottom-3 left-3 z-10 pointer-events-none border border-white/25 px-3 py-1.5 font-mono text-slate-200">
         <div className="text-xs font-bold tracking-[0.25em]">DENAH LANTAI</div>
-        <div className="text-[10px] text-slate-400">Satuan: meter · Grid 0,25 m</div>
+        <div className="text-[10px] text-slate-400">
+          Satuan: meter · Grid 0,25 m
+        </div>
       </div>
 
       {/* Bottom-right zoom controls */}
@@ -912,7 +1041,6 @@ export function FloorPlanCanvas({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onContextMenu={handleContextMenu}
-        onWheel={handleWheel}
       >
         <defs>
           <pattern
@@ -995,7 +1123,9 @@ export function FloorPlanCanvas({
                   y2={y2}
                   stroke="transparent"
                   strokeWidth={18}
-                  className={activeTool === "select" ? "cursor-move" : undefined}
+                  className={
+                    activeTool === "select" ? "cursor-move" : undefined
+                  }
                   onPointerDown={(ev) => {
                     if (activeTool === "select" && ev.button === 0) {
                       ev.stopPropagation();
@@ -1019,18 +1149,18 @@ export function FloorPlanCanvas({
                 />
                 {/* Name is hidden when the wall is too short to fit it */}
                 {Math.hypot(x2 - x1, y2 - y1) > w.name.length * 7 + 8 && (
-                <text
-                  transform={`translate(${(x1 + x2) / 2 - n.x * 15}, ${(y1 + y2) / 2 - n.y * 15}) rotate(${angle})`}
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fontSize={9}
-                  fontFamily={BP_FONT}
-                  letterSpacing={1}
-                  fill={BP.lineSoft}
-                  pointerEvents="none"
-                >
-                  {w.name.toUpperCase()}
-                </text>
+                  <text
+                    transform={`translate(${(x1 + x2) / 2 - n.x * 15}, ${(y1 + y2) / 2 - n.y * 15}) rotate(${angle})`}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize={9}
+                    fontFamily={BP_FONT}
+                    letterSpacing={1}
+                    fill={BP.lineSoft}
+                    pointerEvents="none"
+                  >
+                    {w.name.toUpperCase()}
+                  </text>
                 )}
               </g>
             );
@@ -1189,7 +1319,9 @@ export function FloorPlanCanvas({
               <g
                 key={item.id}
                 transform={`translate(${item.x * scale}, ${item.y * scale}) rotate(${item.rotationDeg})`}
-                className={activeTool === "select" ? "cursor-move" : "cursor-pointer"}
+                className={
+                  activeTool === "select" ? "cursor-move" : "cursor-pointer"
+                }
                 onPointerDown={(ev) => {
                   if (ev.button !== 0) return;
                   ev.stopPropagation();
@@ -1277,7 +1409,13 @@ export function FloorPlanCanvas({
                 opacity={0.8}
               />
               {[drawStart, cursorMeters].map((p, i) => (
-                <circle key={i} cx={p.x * scale} cy={p.y * scale} r={4} fill={BP.select} />
+                <circle
+                  key={i}
+                  cx={p.x * scale}
+                  cy={p.y * scale}
+                  r={4}
+                  fill={BP.select}
+                />
               ))}
               <text
                 x={((drawStart.x + cursorMeters.x) / 2) * scale}
@@ -1381,8 +1519,10 @@ export function FloorPlanToolbar({
   }, []);
 
   const selectedWall = walls.find((w) => w.id === selectedWallId) || null;
-  const selectedOpening = openings.find((o) => o.id === selectedOpeningId) || null;
-  const selectedFurniture = furniture.find((f) => f.id === selectedFurnitureId) || null;
+  const selectedOpening =
+    openings.find((o) => o.id === selectedOpeningId) || null;
+  const selectedFurniture =
+    furniture.find((f) => f.id === selectedFurnitureId) || null;
 
   const tools: { id: FloorPlanTool; label: string; icon: React.ReactNode }[] = [
     {
@@ -1740,7 +1880,7 @@ export function FloorPlanToolbar({
                 onDragStart={(e) => {
                   e.dataTransfer.setData(
                     "application/furniture-item",
-                    JSON.stringify(item)
+                    JSON.stringify(item),
                   );
                   e.dataTransfer.effectAllowed = "copy";
                 }}

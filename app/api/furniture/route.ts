@@ -45,6 +45,7 @@ export async function POST(req: Request) {
     const heightMeters = Number(formData.get("heightMeters"));
     const thumbnail = formData.get("thumbnail") as File | null;
     const model = formData.get("model") as File | null;
+    const elevationImage = formData.get("elevationImage") as File | null;
 
     if (!name || !category || !thumbnail || !model) {
       return NextResponse.json(
@@ -93,19 +94,40 @@ export async function POST(req: Request) {
       .from(BUCKET)
       .getPublicUrl(modelPath);
 
+    let elevationUrl: string | null = null;
+    if (elevationImage && elevationImage.size > 0) {
+      const elevPath = `forniture/2D/${timestamp}-${safeName}.webp`;
+      const elevBuffer = Buffer.from(await elevationImage.arrayBuffer());
+      const { error: elevErr } = await supabaseAdmin.storage
+        .from(BUCKET)
+        .upload(elevPath, elevBuffer, {
+          contentType: "image/webp",
+          upsert: false,
+        });
+      if (elevErr) {
+        return NextResponse.json({ error: elevErr.message }, { status: 500 });
+      }
+      elevationUrl = supabaseAdmin.storage
+        .from(BUCKET)
+        .getPublicUrl(elevPath).data.publicUrl;
+    }
+
+    const insertPayload: Record<string, any> = {
+      name,
+      category,
+      width_meters: widthMeters,
+      length_meters: lengthMeters,
+      height_meters: heightMeters,
+      thumbnail_url: thumbUrlData.publicUrl,
+      model_url: modelUrlData.publicUrl,
+    };
+    if (elevationUrl) {
+      insertPayload.elevation_url = elevationUrl;
+    }
+
     const { data, error: dbErr } = await supabaseAdmin
       .from("furniture")
-      .insert([
-        {
-          name,
-          category,
-          width_meters: widthMeters,
-          length_meters: lengthMeters,
-          height_meters: heightMeters,
-          thumbnail_url: thumbUrlData.publicUrl,
-          model_url: modelUrlData.publicUrl,
-        },
-      ])
+      .insert([insertPayload])
       .select()
       .single();
 
@@ -124,10 +146,105 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   try {
-    const body = await req.json();
-    const { id, ...updates } = body;
-    if (!id) {
-      return NextResponse.json({ error: "Missing furniture id" }, { status: 400 });
+    const contentType = req.headers.get("content-type") || "";
+    let id = "";
+    const updates: Record<string, any> = {};
+
+    if (contentType.includes("multipart/form-data")) {
+      const formData = await req.formData();
+      id = String(formData.get("id") || "").trim();
+      if (!id) {
+        return NextResponse.json({ error: "Missing furniture id" }, { status: 400 });
+      }
+
+      const name = formData.get("name");
+      const category = formData.get("category");
+      const widthMeters = formData.get("widthMeters");
+      const lengthMeters = formData.get("lengthMeters");
+      const heightMeters = formData.get("heightMeters");
+      const thumbnail = formData.get("thumbnail") as File | null;
+      const model = formData.get("model") as File | null;
+      const elevationImage = formData.get("elevationImage") as File | null;
+
+      if (name !== null && String(name).trim()) updates.name = String(name).trim();
+      if (category !== null && String(category).trim()) updates.category = String(category).trim();
+      if (widthMeters !== null && String(widthMeters).trim()) updates.width_meters = Number(widthMeters);
+      if (lengthMeters !== null && String(lengthMeters).trim()) updates.length_meters = Number(lengthMeters);
+      if (heightMeters !== null && String(heightMeters).trim()) updates.height_meters = Number(heightMeters);
+
+      const needsUpload =
+        (thumbnail && thumbnail.size > 0) ||
+        (model && model.size > 0) ||
+        (elevationImage && elevationImage.size > 0);
+
+      if (needsUpload) {
+        await ensureBucket();
+        const timestamp = Date.now();
+        const safeName =
+          String(updates.name || "furniture")
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-|-$/g, "") || "furniture";
+
+        if (thumbnail && thumbnail.size > 0) {
+          const thumbPath = `forniture/thumbnail/${timestamp}-${safeName}.webp`;
+          const thumbBuffer = Buffer.from(await thumbnail.arrayBuffer());
+          const { error: thumbErr } = await supabaseAdmin.storage
+            .from(BUCKET)
+            .upload(thumbPath, thumbBuffer, {
+              contentType: "image/webp",
+              upsert: false,
+            });
+          if (thumbErr) {
+            return NextResponse.json({ error: thumbErr.message }, { status: 500 });
+          }
+          updates.thumbnail_url = supabaseAdmin.storage
+            .from(BUCKET)
+            .getPublicUrl(thumbPath).data.publicUrl;
+        }
+
+        if (model && model.size > 0) {
+          const modelPath = `forniture/3D-model/${timestamp}-${safeName}.glb`;
+          const modelBuffer = Buffer.from(await model.arrayBuffer());
+          const { error: modelErr } = await supabaseAdmin.storage
+            .from(BUCKET)
+            .upload(modelPath, modelBuffer, {
+              contentType: "model/gltf-binary",
+              upsert: false,
+            });
+          if (modelErr) {
+            return NextResponse.json({ error: modelErr.message }, { status: 500 });
+          }
+          updates.model_url = supabaseAdmin.storage
+            .from(BUCKET)
+            .getPublicUrl(modelPath).data.publicUrl;
+        }
+
+        if (elevationImage && elevationImage.size > 0) {
+          const elevPath = `forniture/2D/${timestamp}-${safeName}.webp`;
+          const elevBuffer = Buffer.from(await elevationImage.arrayBuffer());
+          const { error: elevErr } = await supabaseAdmin.storage
+            .from(BUCKET)
+            .upload(elevPath, elevBuffer, {
+              contentType: "image/webp",
+              upsert: false,
+            });
+          if (elevErr) {
+            return NextResponse.json({ error: elevErr.message }, { status: 500 });
+          }
+          updates.elevation_url = supabaseAdmin.storage
+            .from(BUCKET)
+            .getPublicUrl(elevPath).data.publicUrl;
+        }
+      }
+    } else {
+      const body = await req.json();
+      id = body.id;
+      Object.assign(updates, body);
+      delete updates.id;
+      if (!id) {
+        return NextResponse.json({ error: "Missing furniture id" }, { status: 400 });
+      }
     }
 
     const { data, error } = await supabaseAdmin
