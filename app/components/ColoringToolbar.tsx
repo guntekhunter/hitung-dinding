@@ -167,6 +167,7 @@ export default function ColoringToolbar({ wallEditorRef }: any) {
       const projectData = {
         ...existingProject.data,
         canvas: { walls },
+        floorPlan: useCanvasStore.getState().floorPlan,
         materialColors: customColors,
       };
 

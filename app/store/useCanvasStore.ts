@@ -87,6 +87,22 @@ type CanvasState = {
     // Current editing state
     walls: Wall[];
     activeWallId: string | null;
+    floorPlan: {
+        walls: any[];
+        openings: any[];
+        furniture: any[];
+        defaultHeight: number;
+    };
+    setFloorPlan: (
+        updater:
+            | { walls: any[]; openings: any[]; furniture: any[]; defaultHeight: number }
+            | ((prev: { walls: any[]; openings: any[]; furniture: any[]; defaultHeight: number }) => {
+                  walls: any[];
+                  openings: any[];
+                  furniture: any[];
+                  defaultHeight: number;
+              })
+    ) => void;
 
     // Products from database
     products: Product[];
@@ -405,6 +421,17 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
     projectId: null,
     setProjectId: (id) => set({ projectId: id }),
+
+    floorPlan: {
+        walls: [],
+        openings: [],
+        furniture: [],
+        defaultHeight: 3,
+    },
+    setFloorPlan: (updater) =>
+        set((state) => ({
+            floorPlan: typeof updater === "function" ? updater(state.floorPlan) : updater,
+        })),
 
     setCustomerInfo: (info) => set({ customerInfo: info }),
 
@@ -814,6 +841,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
         set({
             projectId: id,
+            floorPlan: data?.floorPlan
+                ? {
+                      walls: data.floorPlan.walls || [],
+                      openings: data.floorPlan.openings || [],
+                      furniture: data.floorPlan.furniture || [],
+                      defaultHeight: data.floorPlan.defaultHeight || 3,
+                  }
+                : { walls: [], openings: [], furniture: [], defaultHeight: 3 },
             customerInfo: {
                 name: data?.projectInfo?.customerName || "",
                 phone: data?.projectInfo?.phone || "",

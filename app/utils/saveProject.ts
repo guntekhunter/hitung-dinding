@@ -11,6 +11,12 @@ export type ProjectData = {
     canvas: {
         walls: Wall[];
     };
+    floorPlan?: {
+        walls: any[];
+        openings: any[];
+        furniture: any[];
+        defaultHeight: number;
+    };
     rab: {
         materials: Array<{
             id: string;

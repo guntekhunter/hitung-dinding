@@ -38,11 +38,42 @@ export default function WallEditorPage() {
   const [activeTab, setActiveTab] = useState<"floorplan" | "3d" | "editor" | "coloring">("floorplan");
   const [isToolbarOpen, setIsToolbarOpen] = useState(true);
 
-  const { walls, activeWallId, setActiveWall, generateWallsFromFloorPlan } = useCanvasStore();
+  const {
+    walls,
+    activeWallId,
+    setActiveWall,
+    generateWallsFromFloorPlan,
+    floorPlan,
+    setFloorPlan,
+  } = useCanvasStore();
 
-  // Floor Plan (Step 1) state
-  const [fpWalls, setFpWalls] = useState<FloorPlanWall[]>([]);
-  const [fpOpenings, setFpOpenings] = useState<FloorPlanOpening[]>([]);
+  // Floor Plan (Step 1) state backed by useCanvasStore so it persists with project save/load
+  const fpWalls = (floorPlan?.walls || []) as FloorPlanWall[];
+  const fpOpenings = (floorPlan?.openings || []) as FloorPlanOpening[];
+  const fpFurniture = (floorPlan?.furniture || []) as FloorPlanFurniture[];
+  const fpDefaultHeight = floorPlan?.defaultHeight ?? 3;
+
+  const setFpWalls = (updater: FloorPlanWall[] | ((prev: FloorPlanWall[]) => FloorPlanWall[])) => {
+    setFloorPlan((prev) => ({
+      ...prev,
+      walls: typeof updater === "function" ? updater(prev.walls as FloorPlanWall[]) : updater,
+    }));
+  };
+  const setFpOpenings = (updater: FloorPlanOpening[] | ((prev: FloorPlanOpening[]) => FloorPlanOpening[])) => {
+    setFloorPlan((prev) => ({
+      ...prev,
+      openings: typeof updater === "function" ? updater(prev.openings as FloorPlanOpening[]) : updater,
+    }));
+  };
+  const setFpFurniture = (updater: FloorPlanFurniture[] | ((prev: FloorPlanFurniture[]) => FloorPlanFurniture[])) => {
+    setFloorPlan((prev) => ({
+      ...prev,
+      furniture: typeof updater === "function" ? updater(prev.furniture as FloorPlanFurniture[]) : updater,
+    }));
+  };
+  const setFpDefaultHeight = (h: number) => {
+    setFloorPlan((prev) => ({ ...prev, defaultHeight: h }));
+  };
   const [fpHistory, setFpHistory] = useState<
     { walls: FloorPlanWall[]; openings: FloorPlanOpening[] }[]
   >([]);
@@ -52,8 +83,6 @@ export default function WallEditorPage() {
   const [fpTool, setFpTool] = useState<FloorPlanTool>("draw");
   const [fpSelectedWallId, setFpSelectedWallId] = useState<string | null>(null);
   const [fpSelectedOpeningId, setFpSelectedOpeningId] = useState<string | null>(null);
-  const [fpDefaultHeight, setFpDefaultHeight] = useState<number>(3);
-  const [fpFurniture, setFpFurniture] = useState<FloorPlanFurniture[]>([]);
   const [fpSelectedFurnitureId, setFpSelectedFurnitureId] = useState<string | null>(null);
 
   const handleAddFpFurniture = (item: FurnitureCatalogItem, x?: number, y?: number) => {
