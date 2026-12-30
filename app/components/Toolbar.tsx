@@ -1246,6 +1246,7 @@ export default function Toolbar({ wallEditorRef }: { wallEditorRef: any }) {
         canvas: {
           walls: walls,
         },
+        floorPlan: useCanvasStore.getState().floorPlan,
         rab: {
           materials: materialsList,
           grandTotal: grandTotal,
