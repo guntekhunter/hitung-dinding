@@ -1,8 +1,9 @@
 "use client";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useFrame } from "@react-three/fiber";
-import { OrbitControls, Grid } from "@react-three/drei";
+import { OrbitControls, Grid, ContactShadows } from "@react-three/drei";
 import * as THREE from "three";
+import { Camera } from "lucide-react";
 import {
   FloorPlanWall,
   FloorPlanOpening,
@@ -1077,6 +1078,33 @@ function CameraCulledSlab({
     </mesh>
   );
 }
+/** Soft light that only shines downward. No mesh, so only the light is seen */
+function DownLight({ x, y, z }: { x: number; y: number; z: number }) {
+  const [target] = useState(() => new THREE.Object3D());
+
+  return (
+    <>
+      {/* the point on the floor that the light aims at */}
+      <primitive object={target} position={[x, 0, z]} />
+      <spotLight
+        position={[x, y, z]}
+        target={target}
+        color="#ffe8c2"
+        intensity={2} // brightness
+        angle={Math.PI / 2.4}
+        penumbra={1} // 1 = softest edge
+        distance={y + 1.5}
+        decay={1.5}
+      />
+    </>
+  );
+}
+
+/** True for anything that is a lamp, judged by its category or name */
+function isLamp(f: FloorPlanFurniture) {
+  const { category, name } = f as { category?: string; name?: string };
+  return /lamp|light/i.test(`${category ?? ""} ${name ?? ""}`);
+}
 
 export default function Room3DViewer({
   walls,
@@ -1087,8 +1115,9 @@ export default function Room3DViewer({
   onUpdateFurniture,
 }: Room3DViewerProps) {
   const products = useCanvasStore((s) => s.products);
-  const [wallColor, setWallColor] = useState("#f1f5f9");
-  const [floorColor, setFloorColor] = useState("#d6c7b2");
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [wallColor, setWallColor] = useState("#faf7f2");
+  const [floorColor, setFloorColor] = useState("#efeae2");
   const [ceilingColor, setCeilingColor] = useState("#ffffff");
   const [showCeiling, setShowCeiling] = useState(true);
   const [showGrid, setShowGrid] = useState(true);
@@ -1201,7 +1230,7 @@ export default function Room3DViewer({
           <span>Dinding:</span>
           <input
             type="color"
-            value={wallColor}
+            value={wallCol or}
             onChange={(e) => setWallColor(e.target.value)}
             className="w-5 h-5 rounded cursor-pointer border-0 p-0"
           />
@@ -1250,14 +1279,35 @@ export default function Room3DViewer({
         </label>
       </div>
 
-      {/* Bottom-left hint */}
-      {/* <div className="absolute bottom-3 left-3 z-10 bg-black/60 text-white text-[11px] px-3 py-1.5 rounded-lg backdrop-blur">
-        Klik kiri + geser: Putar · Scroll: Zoom · Klik kanan + geser: Geser ·
-        Furnitur: klik/seret, panah: pindah, PageUp/Down: naik/turun, Q/E: putar
-      </div> */}
+      {/* Bottom-left minimalist snapshot button (model only, no UI/toolbar) */}
+      <button
+        type="button"
+        onClick={() => {
+          const canvas = canvasRef.current;
+          if (!canvas) return;
+          const dataUrl = canvas.toDataURL("image/png");
+          const link = document.createElement("a");
+          link.download = `room-3d-${Date.now()}.png`;
+          link.href = dataUrl;
+          link.click();
+        }}
+        className="absolute bottom-3 left-3 z-10 w-9 h-9 rounded-xl bg-white/95 hover:bg-white border border-slate-200 shadow-sm flex items-center justify-center text-slate-700 hover:text-[#7B6DED] transition-all"
+        title="Ambil Snapshot 3D"
+        aria-label="Ambil Snapshot 3D"
+      >
+        <Camera className="w-4 h-4" />
+      </button>
 
       <Canvas
-        shadows
+        shadows="soft"
+        gl={{
+          preserveDrawingBuffer: true,
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.05,
+        }}
+        onCreated={({ gl }) => {
+          canvasRef.current = gl.domElement;
+        }}
         camera={{
           position: [
             bounds.cx + bounds.size * 0.9,
@@ -1267,12 +1317,20 @@ export default function Room3DViewer({
           fov: 45,
         }}
       >
-        <color attach="background" args={["#f8fafc"]} />
-        <ambientLight intensity={0.65} />
+        <color attach="background" args={["#f7f5f0"]} />
+        <hemisphereLight args={["#fffaf3", "#e7dfd5", 0.95]} />
         <directionalLight
           position={[bounds.cx + 6, 12, bounds.cz + 6]}
-          intensity={0.9}
-          castShadow
+          intensity={0.6}
+          color="#fff6ea"
+        />
+        <ContactShadows
+          position={[bounds.cx, 0.003, bounds.cz]}
+          opacity={0.28}
+          scale={bounds.size * 2}
+          blur={2.2}
+          far={4}
+          frames={1}
         />
 
         {/* Room Floor Slab (hidden when camera is below floor) */}
@@ -1328,9 +1386,27 @@ export default function Room3DViewer({
           />
         ))}
 
-        {/* Furniture: drag, nudge, rotate, snaps to floor / walls */}
+        {/* Droplights: soft downward light only */}
+        {furniture.filter(isLamp).map((lamp) => {
+          const ceilingY = Math.max(
+            ...Array.from(wallProfiles.values())
+              .flat()
+              .map((p) => p.h),
+            3,
+          );
+          return (
+            <DownLight
+              key={`lamp-light-${lamp.id}`}
+              x={lamp.x}
+              y={Math.max(1.5, ceilingY - 0.05)}
+              z={lamp.y}
+            />
+          );
+        })}
+
+        {/* Furniture without lamps */}
         <FurnitureLayer
-          furniture={furniture}
+          furniture={furniture.filter((f) => !isLamp(f))}
           walls={walls}
           wallProfiles={wallProfiles}
           inwardSign={(w) =>

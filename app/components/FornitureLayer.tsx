@@ -39,8 +39,8 @@ export type Face = {
 };
 
 const WALL_THICKNESS = 0.12;
-const FLOOR_SNAP = 0.15; // lower than this = standing on the floor
-const WALL_SNAP = 0.2; // closer than this = pulled against the wall
+const FLOOR_SNAP = 0; // no floor snap, only clamp >= 0
+const WALL_SNAP = 0.05; // closer than this = pulled against the wall
 const MOVE_STEP = 0.1;
 const ROTATE_STEP = 15;
 

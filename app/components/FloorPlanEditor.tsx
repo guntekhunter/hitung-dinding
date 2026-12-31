@@ -13,6 +13,7 @@ import {
   Square,
   ZoomIn,
   ZoomOut,
+  Lightbulb,
 } from "lucide-react";
 
 export type FurnitureCatalogItem = {
@@ -40,7 +41,13 @@ export type FloorPlanFurniture = {
   modelUrl: string;
 };
 
-export type FloorPlanTool = "draw" | "select" | "door" | "window" | "opening";
+export type FloorPlanTool =
+  | "draw"
+  | "select"
+  | "door"
+  | "window"
+  | "opening"
+  | "lamp";
 
 export type FloorPlanOpening = {
   id: string;
@@ -762,6 +769,25 @@ export function FloorPlanCanvas({
       return;
     }
 
+    if (activeTool === "lamp") {
+      const pt = clientToMeters(e.clientX, e.clientY, false);
+      onDropFurniture?.(
+        {
+          id: `lamp-${Date.now()}`,
+          name: "Lampu Gantung",
+          category: "lamp",
+          width_meters: 0.35,
+          length_meters: 0.35,
+          height_meters: 0.4,
+          thumbnail_url: "",
+          model_url: "",
+        },
+        Number(pt.x.toFixed(2)),
+        Number(pt.y.toFixed(2)),
+      );
+      return;
+    }
+
     if (
       activeTool === "door" ||
       activeTool === "window" ||
@@ -915,7 +941,7 @@ export function FloorPlanCanvas({
     }
 
     if (dragFurniture) {
-      const pt = clientToMeters(e.clientX, e.clientY, true);
+      const pt = clientToMeters(e.clientX, e.clientY, false);
       onMoveFurniture?.(
         dragFurniture.id,
         Number((pt.x - dragFurniture.offsetX).toFixed(2)),
@@ -1376,7 +1402,7 @@ export function FloorPlanCanvas({
                   onSelectWall(null);
                   onSelectOpening(null);
                   if (activeTool === "select") {
-                    const pt = clientToMeters(ev.clientX, ev.clientY, true);
+                    const pt = clientToMeters(ev.clientX, ev.clientY, false);
                     setDragFurniture({
                       id: item.id,
                       offsetX: pt.x - item.x,
@@ -1386,26 +1412,45 @@ export function FloorPlanCanvas({
                 }}
               >
                 <title>{item.name}</title>
-                <FurnitureSymbol
-                  item={item}
-                  w={wPx}
-                  l={lPx}
-                  color={color}
-                  fill={isSel ? BP.selectFill : BP.paper}
-                />
-                <text
-                  transform={`rotate(${-item.rotationDeg})`}
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fontSize={9}
-                  fontFamily={BP_FONT}
-                  fill={color}
-                  stroke={isSel ? BP.selectFill : BP.paper}
-                  strokeWidth={3}
-                  paintOrder="stroke"
-                >
-                  {label}
-                </text>
+                {(item.category || "").toLowerCase() === "lamp" ? (
+                  <>
+                    {(() => {
+                      const r = Math.max(8, Math.min(wPx, lPx) / 2);
+                      return (
+                        <g stroke={color} strokeWidth={1.3} fill="none">
+                          {/* transparent fill: still clickable, furniture stays visible */}
+                          <circle r={r * 0.65} fill="transparent" />
+                          <line x1={-r} y1={0} x2={r} y2={0} />
+                          <line x1={0} y1={-r} x2={0} y2={r} />
+                          <circle r={2.5} fill={BP.dim} stroke="none" />
+                        </g>
+                      );
+                    })()}
+                  </>
+                ) : (
+                  <FurnitureSymbol
+                    item={item}
+                    w={wPx}
+                    l={lPx}
+                    color={color}
+                    fill={isSel ? BP.selectFill : BP.paper}
+                  />
+                )}
+                {(item.category || "").toLowerCase() !== "lamp" && (
+                  <text
+                    transform={`rotate(${-item.rotationDeg})`}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fontSize={9}
+                    fontFamily={BP_FONT}
+                    fill={color}
+                    stroke={isSel ? BP.selectFill : BP.paper}
+                    strokeWidth={3}
+                    paintOrder="stroke"
+                  >
+                    {label}
+                  </text>
+                )}
                 {isSel && (
                   <>
                     {[
@@ -1588,6 +1633,11 @@ export function FloorPlanToolbar({
       id: "opening",
       label: "Bukaan",
       icon: <SquareDashedBottom className="w-4 h-4" />,
+    },
+    {
+      id: "lamp",
+      label: "Lampu",
+      icon: <Lightbulb className="w-4 h-4" />,
     },
   ];
 

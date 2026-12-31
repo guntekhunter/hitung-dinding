@@ -23,10 +23,12 @@ export interface FurnitureElevationProps {
   lengthMeters?: number;
   heightMeters?: number;
   relYawRad?: number;
+  ceilingDistance?: number;
 }
 
 function matchKind(name: string, category: string): string {
   const s = `${name} ${category}`.toLowerCase();
+  if (/lamp|lampu|droplight|pendant/.test(s)) return "lamp";
   if (/mirror|cermin/.test(s)) return "mirror";
   if (/toilet|kloset|closet|\bwc\b/.test(s)) return "toilet";
   if (/vanity|wastafel|sink|basin|lavatory/.test(s)) return "vanity";
@@ -42,6 +44,81 @@ function matchKind(name: string, category: string): string {
   return "default";
 }
 
+/**
+ * Converts a 3D GLB snapshot into an aesthetic 2D architectural illustration:
+ * - Quantizes smooth 3D shading into crisp 2D flat tones
+ * - Draws dark ink outlines around the outer silhouette and between different color parts
+ */
+function apply2DArchitecturalFilter(img: HTMLImageElement): HTMLCanvasElement {
+  const cw = img.naturalWidth || img.width || 256;
+  const ch = img.naturalHeight || img.height || 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = cw;
+  canvas.height = ch;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return canvas;
+
+  ctx.drawImage(img, 0, 0, cw, ch);
+  const imgData = ctx.getImageData(0, 0, cw, ch);
+  const src = new Uint8ClampedArray(imgData.data);
+  const dst = imgData.data;
+
+  const idx = (x: number, y: number) => (y * cw + x) * 4;
+
+  // 1. Subtle 2D cel-shading (posterize) on opaque pixels
+  for (let i = 0; i < src.length; i += 4) {
+    if (src[i + 3] < 20) continue;
+    dst[i] = Math.round(src[i] / 24) * 24;
+    dst[i + 1] = Math.round(src[i + 1] / 24) * 24;
+    dst[i + 2] = Math.round(src[i + 2] / 24) * 24;
+  }
+
+  // 2. Crisp black ink outlines on outer silhouette + internal color boundaries
+  for (let y = 1; y < ch - 1; y++) {
+    for (let x = 1; x < cw - 1; x++) {
+      const i = idx(x, y);
+      const a = src[i + 3];
+      if (a < 30) continue;
+
+      const r = src[i],
+        g = src[i + 1],
+        b = src[i + 2];
+      const neighbors = [
+        idx(x + 1, y),
+        idx(x - 1, y),
+        idx(x, y + 1),
+        idx(x, y - 1),
+      ];
+
+      let isEdge = false;
+      for (const ni of neighbors) {
+        if (src[ni + 3] < 30) {
+          isEdge = true;
+          break;
+        }
+        const diff =
+          Math.abs(r - src[ni]) +
+          Math.abs(g - src[ni + 1]) +
+          Math.abs(b - src[ni + 2]);
+        if (diff > 55) {
+          isEdge = true;
+          break;
+        }
+      }
+
+      if (isEdge) {
+        dst[i] = 28;
+        dst[i + 1] = 33;
+        dst[i + 2] = 43;
+        dst[i + 3] = 255;
+      }
+    }
+  }
+
+  ctx.putImageData(imgData, 0, 0);
+  return canvas;
+}
+
 export const FurnitureElevationShape: React.FC<FurnitureElevationProps> = ({
   name,
   category,
@@ -54,8 +131,11 @@ export const FurnitureElevationShape: React.FC<FurnitureElevationProps> = ({
   lengthMeters,
   heightMeters,
   relYawRad = 0,
+  ceilingDistance = 0,
 }) => {
-  const [snapshotImg, setSnapshotImg] = useState<HTMLImageElement | null>(null);
+  const [snapshotImg, setSnapshotImg] = useState<
+    HTMLImageElement | HTMLCanvasElement | null
+  >(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -75,7 +155,7 @@ export const FurnitureElevationShape: React.FC<FurnitureElevationProps> = ({
       if (elevationUrl) {
         try {
           const img = await loadImage(elevationUrl);
-          if (!cancelled) setSnapshotImg(img);
+          if (!cancelled) setSnapshotImg(apply2DArchitecturalFilter(img));
           return;
         } catch (err) {
           console.warn(`[elevation] ${name}: saved image failed`, err);
@@ -103,7 +183,7 @@ export const FurnitureElevationShape: React.FC<FurnitureElevationProps> = ({
           pixelWidth: w,
           pixelHeight: h,
         });
-        if (!cancelled) setSnapshotImg(img);
+        if (!cancelled) setSnapshotImg(apply2DArchitecturalFilter(img));
       } catch (err) {
         console.error(
           `[elevation] ${name}: GLB snapshot failed`,
@@ -132,7 +212,15 @@ export const FurnitureElevationShape: React.FC<FurnitureElevationProps> = ({
   if (snapshotImg) {
     return (
       <Group>
-        <KonvaImage image={snapshotImg} width={w} height={h} />
+        <KonvaImage
+          image={snapshotImg}
+          width={w}
+          height={h}
+          shadowColor="rgba(15, 23, 42, 0.22)"
+          shadowBlur={2}
+          shadowOffsetX={4}
+          shadowOffsetY={4}
+        />
       </Group>
     );
   }
@@ -677,6 +765,54 @@ export const FurnitureElevationShape: React.FC<FurnitureElevationProps> = ({
               height={h * 0.16}
               cornerRadius={1.5}
               fill="#5c4635"
+            />
+          </Group>
+        );
+      }
+
+      case "lamp": {
+        const pxPerM = h / (heightMeters || 0.4);
+        const top = -ceilingDistance; // the ceiling
+        const bottom = top + 1.6 * pxPerM; // beam length: 1.6 m
+        const cx = w / 2;
+        const topHalf = 0.06 * pxPerM;
+        const bottomHalf = 0.45 * pxPerM;
+
+        return (
+          <Group>
+            {/* Fitting on the ceiling: drag it to move the lamp */}
+            <Rect
+              x={cx - topHalf}
+              y={top}
+              width={topHalf * 2}
+              height={4}
+              fill="#b08d57"
+              hitStrokeWidth={20}
+            />
+            {/* Soft downward beam */}
+            <Line
+              points={[
+                cx - topHalf,
+                top + 4,
+                cx + topHalf,
+                top + 4,
+                cx + bottomHalf,
+                bottom,
+                cx - bottomHalf,
+                bottom,
+              ]}
+              closed
+              fillLinearGradientStartPoint={{ x: cx, y: top }}
+              fillLinearGradientEndPoint={{ x: cx, y: bottom }}
+              fillLinearGradientColorStops={[
+                0,
+                "rgba(255, 210, 120, 0.55)",
+                0.6,
+                "rgba(255, 220, 150, 0.18)",
+                1,
+                "rgba(255, 232, 179, 0)",
+              ]}
+              listening={false}
             />
           </Group>
         );

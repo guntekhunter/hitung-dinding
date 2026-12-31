@@ -4657,6 +4657,21 @@ const WallEditor = forwardRef((props: WallEditorProps, ref) => {
                 const elevPx = (item.elevationMeters ?? 0) * SCALE;
                 const xPx = originX + along * SCALE - wPx / 2;
                 const yPx = floorY - elevPx - hPx;
+                // ceiling height directly above this item
+                const centerX = xPx + wPx / 2;
+                const hits = points.flatMap((p, i) => {
+                  const q = points[(i + 1) % points.length];
+                  if (
+                    p.x === q.x ||
+                    centerX < Math.min(p.x, q.x) ||
+                    centerX > Math.max(p.x, q.x)
+                  )
+                    return [];
+                  return [p.y + ((q.y - p.y) * (centerX - p.x)) / (q.x - p.x)];
+                });
+                const ceilingY = hits.length
+                  ? Math.min(...hits)
+                  : Math.min(...points.map((p) => p.y));
                 const canDrag = !props.readOnly && !!props.onUpdateFpFurniture;
 
                 return (
@@ -4699,6 +4714,7 @@ const WallEditor = forwardRef((props: WallEditorProps, ref) => {
                     }}
                   >
                     <FurnitureElevationShape
+                      ceilingDistance={yPx - ceilingY}
                       name={item.name}
                       category={item.category}
                       width={wPx}
