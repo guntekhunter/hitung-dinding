@@ -63,6 +63,7 @@ const CATEGORIES = [
   { value: "table", label: "Table (Meja)" },
   { value: "wardrobe", label: "Wardrobe (Lemari)" },
   { value: "carpet", label: "Karpet" },
+  { value: "plant", label: "Tanaman" },
 ];
 
 const EMPTY_FORM = {
