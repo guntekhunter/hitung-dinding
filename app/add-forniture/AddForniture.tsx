@@ -2,7 +2,15 @@
 
 import { useState, useEffect, useRef, useCallback } from "react";
 import ProtectedRoute from "../components/ProtectedRoute";
-import { Upload, Box, CheckCircle, AlertCircle, Image as ImageIcon, Pencil, X } from "lucide-react";
+import {
+  Upload,
+  Box,
+  CheckCircle,
+  AlertCircle,
+  Image as ImageIcon,
+  Pencil,
+  X,
+} from "lucide-react";
 
 type FurnitureRecord = {
   id: string;
@@ -37,7 +45,7 @@ async function convertImageToWebP(file: File): Promise<Blob> {
           else reject(new Error("Failed to convert image to WebP"));
         },
         "image/webp",
-        0.85
+        0.85,
       );
     };
     img.onerror = () => {
@@ -54,6 +62,7 @@ const CATEGORIES = [
   { value: "sofa", label: "Sofa" },
   { value: "table", label: "Table (Meja)" },
   { value: "wardrobe", label: "Wardrobe (Lemari)" },
+  { value: "carpet", label: "Karpet" },
 ];
 
 const EMPTY_FORM = {
@@ -182,7 +191,10 @@ export default function AddForniture() {
     if (!file) return;
 
     if (file.size > 2 * 1024 * 1024) {
-      setStatus({ type: "error", message: "2D view image exceeds the 2MB limit." });
+      setStatus({
+        type: "error",
+        message: "2D view image exceeds the 2MB limit.",
+      });
       return;
     }
 
@@ -216,7 +228,10 @@ export default function AddForniture() {
       return;
     }
     if (!editingItem && !model) {
-      setStatus({ type: "error", message: "Please select a .glb 3D model file." });
+      setStatus({
+        type: "error",
+        message: "Please select a .glb 3D model file.",
+      });
       return;
     }
 
@@ -238,14 +253,14 @@ export default function AddForniture() {
         const webpBlob = await convertImageToWebP(thumbnail.file);
         formData.append(
           "thumbnail",
-          new File([webpBlob], "thumbnail.webp", { type: "image/webp" })
+          new File([webpBlob], "thumbnail.webp", { type: "image/webp" }),
         );
       }
       if (elevationImage) {
         const webpBlob = await convertImageToWebP(elevationImage.file);
         formData.append(
           "elevationImage",
-          new File([webpBlob], "elevation.webp", { type: "image/webp" })
+          new File([webpBlob], "elevation.webp", { type: "image/webp" }),
         );
       }
       if (model) {
@@ -279,7 +294,8 @@ export default function AddForniture() {
     }
   };
 
-  const activeThumbPreview = thumbnail?.preview || editingItem?.thumbnail_url || null;
+  const activeThumbPreview =
+    thumbnail?.preview || editingItem?.thumbnail_url || null;
   const activeElevPreview =
     elevationImage?.preview || editingItem?.elevation_url || null;
 
@@ -290,7 +306,9 @@ export default function AddForniture() {
           <div className="mb-8 flex items-start justify-between gap-4">
             <div>
               <h1 className="text-2xl font-bold text-slate-800">
-                {editingItem ? `Edit: ${editingItem.name}` : "Upload Project Furniture"}
+                {editingItem
+                  ? `Edit: ${editingItem.name}`
+                  : "Upload Project Furniture"}
               </h1>
               <p className="text-sm text-slate-500 mt-1">
                 {editingItem
@@ -416,10 +434,14 @@ export default function AddForniture() {
                     className={`${DROPZONE_CLASS} h-44`}
                   >
                     <Upload className="w-6 h-6 text-slate-400" />
-                    <span className="text-xs font-medium">Upload Thumbnail</span>
+                    <span className="text-xs font-medium">
+                      Upload Thumbnail
+                    </span>
                   </button>
                 )}
-                <p className="text-xs text-slate-500 mt-1">PNG, JPG or WebP (max. 2MB)</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  PNG, JPG or WebP (max. 2MB)
+                </p>
                 <input
                   type="file"
                   ref={thumbnailInputRef}
@@ -461,7 +483,9 @@ export default function AddForniture() {
                     <span className="text-xs font-medium">Upload 2D View</span>
                   </button>
                 )}
-                <p className="text-xs text-slate-500 mt-1">Transparent PNG recommended (max. 2MB)</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Transparent PNG recommended (max. 2MB)
+                </p>
                 <input
                   type="file"
                   ref={elevationInputRef}
@@ -518,7 +542,9 @@ export default function AddForniture() {
                     <span className="text-xs font-medium">Upload 3D Model</span>
                   </button>
                 )}
-                <p className="text-xs text-slate-500 mt-1">GLB only (max. 10MB)</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  GLB only (max. 10MB)
+                </p>
                 <input
                   type="file"
                   ref={modelInputRef}
@@ -550,7 +576,8 @@ export default function AddForniture() {
               Uploaded Furniture ({items.length})
             </h2>
             <p className="text-xs text-slate-500 mb-4">
-              Click any furniture item to edit its details or upload its 2D view image.
+              Click any furniture item to edit its details or upload its 2D view
+              image.
             </p>
 
             {isLoadingItems ? (
@@ -599,7 +626,8 @@ export default function AddForniture() {
                         {item.category}
                       </div>
                       <div className="text-[10px] text-slate-400 mt-0.5">
-                        {item.width_meters}×{item.length_meters}×{item.height_meters}m
+                        {item.width_meters}×{item.length_meters}×
+                        {item.height_meters}m
                       </div>
                     </button>
                   );
