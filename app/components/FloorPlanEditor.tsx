@@ -1988,7 +1988,7 @@ export function FloorPlanToolbar({
                 <img
                   src={item.thumbnail_url}
                   alt={item.name}
-                  className="w-12 h-12 object-cover rounded-lg mb-1.5 bg-slate-100"
+                  className="w-full h-12 object-contain rounded-lg mb-1.5"
                 />
                 <span className="text-[11px] font-bold text-slate-700 truncate w-full">
                   {item.name}

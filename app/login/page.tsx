@@ -22,7 +22,7 @@ export default function LoginPage() {
       if (user.must_change_password) {
         router.push("/update-password");
       } else {
-        router.push("/wall-editor");
+        router.push("/projects");
       }
     }
   }, [user, company, router]);
@@ -53,7 +53,7 @@ export default function LoginPage() {
       if (userProfile.must_change_password) {
         router.push("/update-password");
       } else {
-        router.push("/wall-editor");
+        router.push("/projects");
       }
     } catch (err: any) {
       console.error("Login process error:", err);

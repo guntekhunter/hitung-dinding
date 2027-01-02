@@ -51,7 +51,7 @@ export default function UpdatePasswordPage() {
             }
 
             alert("Password baru berhasil disimpan! Anda akan diarahkan ke aplikasi.");
-            router.push(`/wall-editor`);
+            router.push(`/projects`);
         } catch (err: any) {
             setError(err.message || "Terjadi kesalahan saat memperbarui password.");
         } finally {
